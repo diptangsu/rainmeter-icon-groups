@@ -818,11 +818,13 @@ function OpenPanel()
         end
 
         -- Vertical edge resolution (both bottom/taskbar and top monitor boundaries)
+        local showStackDeck = (tonumber(SKIN:GetVariable('ShowStackDeck')) == 1)
+        local topGapY = showStackDeck and 0 or ICON_TOP_GAP_Y
         local defaultPopupY_s = savedOrigY + (DEFAULT_PANEL_Y * effScaleY)
         local desiredPopupY_s = defaultPopupY_s
         if defaultPopupY_s > maxPopupY_s then
             openUp = true
-            desiredPopupY_s = savedOrigY + ((ICON_TOP_GAP_Y - cachedPanelH) * effScaleY)
+            desiredPopupY_s = savedOrigY + ((topGapY - cachedPanelH) * effScaleY)
             desiredPopupY_s = max(minPopupY_s, min(desiredPopupY_s, maxPopupY_s))
         elseif defaultPopupY_s < minPopupY_s then
             desiredPopupY_s = minPopupY_s

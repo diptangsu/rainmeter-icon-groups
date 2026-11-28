@@ -1,6 +1,6 @@
-# Android Icon Groups for Rainmeter
+# Icon Groups for Rainmeter
 
-An Android-style desktop folder launcher for Rainmeter featuring translucent liquid-glass squircles, animated popup grids, per-folder accent tinting, and a WinForms Settings UI.
+A desktop icon groups launcher for Rainmeter featuring translucent liquid-glass squircles, animated popup grids, per-folder accent tinting, and a WinForms Settings UI.
 
 ## Why I wanted to make it
 
@@ -28,19 +28,19 @@ A friend of mine called my desktop ugly and cluttered and I agreed.
 ### Option 1: `.rmskin` Package (Recommended)
 
 1. Download the latest `.rmskin` file from the **Releases** page.
-2. Double-click the `.rmskin` file to install it in Rainmeter (`AndroidIconGroups\Launcher.ini` loads automatically).
+2. Double-click the `.rmskin` file to install it in Rainmeter (`IconGroups\Launcher.ini` loads automatically).
 3. Click **Open folder browser** on the launcher skin to start configuring folders.
 
 ### Option 2: Manual Installation
 
-1. Unload any active `AndroidIconGroups` skins.
-2. Copy the `AndroidIconGroups` folder into your Rainmeter skins directory:
+1. Unload any active `IconGroups` skins.
+2. Copy the `IconGroups` folder into your Rainmeter skins directory:
 
    ```text
    %USERPROFILE%\Documents\Rainmeter\Skins\
    ```
 
-3. Open **Manage Rainmeter**, click **Refresh all**, and load `AndroidIconGroups\Launcher.ini`.
+3. Open **Manage Rainmeter**, click **Refresh all**, and load `IconGroups\Launcher.ini`.
 4. Click **Open folder browser** to manage folders and shortcuts.
 
 ## Screenshots and screen recordings
@@ -61,11 +61,11 @@ https://github.com/user-attachments/assets/8062b525-322e-4c9c-a8d2-fabbd581699e
 
 Before:
 
-![Desktop before using Android Icon Groups](Docs/desktop-before.png)
+![Desktop before using Icon Groups](Docs/desktop-before.png)
 
 After:
 
-![Android Icon Groups on the desktop](Docs/desktop-after.png)
+![Icon Groups on the desktop](Docs/desktop-after.png)
 
 ### Folder browser
 
@@ -94,13 +94,13 @@ Global settings overview:
 Rebuild all `Folder.ini` files from `@Resources\Data.json` (keeps existing icons):
 
 ```pwsh
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$HOME\Documents\Rainmeter\Skins\AndroidIconGroups\@Resources\Scripts\FolderManager.ps1" -Action ResetLayout
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$HOME\Documents\Rainmeter\Skins\IconGroups\@Resources\Scripts\FolderManager.ps1" -Action ResetLayout
 ```
 
 Rebuild all `Folder.ini` files and re-extract shortcut icons:
 
 ```pwsh
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$HOME\Documents\Rainmeter\Skins\AndroidIconGroups\@Resources\Scripts\FolderManager.ps1" -Action Initialize
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$HOME\Documents\Rainmeter\Skins\IconGroups\@Resources\Scripts\FolderManager.ps1" -Action Initialize
 ```
 
 ## Release process

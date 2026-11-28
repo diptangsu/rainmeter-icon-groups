@@ -28,7 +28,27 @@ Measure=Script
 ScriptFile=#@#Scripts\FolderPopup.lua
 UpdateDivider=-1
 
-; --- SUBTLE AMBIENT OUTER HALO FOR FOLDER SQUIRCLE (HOLLOW RINGS) ---
+; --- DIAGONAL STACKED GLASS DECK CARDS (SHOWN WHEN FolderStyle=StackedDeck) ---
+[FolderStackDeck]
+Meter=Shape
+X=(21 + #IconOffsetX#)
+Y=(9 + #IconOffsetY#)
+Shape=Rectangle 1,1,48,48,13 | Fill LinearGradient BackDeckFill | StrokeWidth 1.1 | Stroke LinearGradient BackDeckRim
+Shape2=Rectangle 6,5,48,48,13
+Shape3=Combine Shape | Exclude Shape2
+Shape4=Rectangle 6,5,48,48,13 | Fill LinearGradient MidDeckFill | StrokeWidth 1.2 | Stroke LinearGradient MidDeckRim
+Shape5=Rectangle 11,9,48,48,13
+Shape6=Combine Shape4 | Exclude Shape5
+BackDeckFill=135 | #FolderFillTopRGB#,(Round(125 * #FolderAlphaScale#)) ; 0.0 | #FolderFillBotRGB#,(Round(105 * #FolderAlphaScale#)) ; 1.0
+MidDeckFill=135 | #FolderFillTopRGB#,(Round(165 * #FolderAlphaScale#)) ; 0.0 | #FolderFillRGB#,(Round(145 * #FolderAlphaScale#)) ; 1.0
+BackDeckRim=135 | #FolderGlowRGB#,(Min(215, Round((#FolderBorderAlpha# + 65) * #FolderAlphaScale#))) ; 0.0 | #FolderBorderRGB#,(Min(175, Round((#FolderBorderAlpha# + 25) * #FolderAlphaScale#))) ; 0.45 | #FolderBorderRGB#,(Round(#FolderBorderAlpha# * 0.55 * #FolderAlphaScale#)) ; 1.0
+MidDeckRim=135 | #FolderGlowRGB#,(Min(245, Round((#FolderBorderAlpha# + 95) * #FolderAlphaScale#))) ; 0.0 | #FolderBorderRGB#,(Min(210, Round((#FolderBorderAlpha# + 55) * #FolderAlphaScale#))) ; 0.45 | #FolderBorderRGB#,(Round(#FolderBorderAlpha# * 0.75 * #FolderAlphaScale#)) ; 1.0
+Hidden=(1 - #ShowStackDeck#)
+DynamicVariables=1
+MouseActionCursorName=HAND
+LeftMouseUpAction=[!CommandMeasure MeasureToggle "TogglePanel()"]
+
+; --- SUBTLE AMBIENT OUTER HALO / DEPTH SEPARATION BEHIND FRONT SQUIRCLE ---
 [FolderIconGlow]
 Meter=Shape
 X=(29 + #IconOffsetX#)
@@ -42,10 +62,11 @@ DynamicVariables=1
 Meter=Shape
 X=(32 + #IconOffsetX#)
 Y=(18 + #IconOffsetY#)
-Shape=Rectangle 0,0,48,48,13 | Fill LinearGradient FolderGlassFill | StrokeWidth 1.2 | Stroke Color #FolderBorderRGB#,(Round(#FolderBorderAlpha# * #FolderAlphaScale#))
+Shape=Rectangle 0,0,48,48,13 | Fill LinearGradient FolderGlassFill | StrokeWidth 1.25 | Stroke LinearGradient FolderFrontRim
 Shape2=Rectangle 1,1,46,46,12 | Fill Color 0,0,0,0 | StrokeWidth 1 | Stroke LinearGradient UnifiedInnerGlow
 FolderGlassFill=135 | #FolderFillTopRGB#,(Round(195 * #FolderAlphaScale#)) ; 0.0 | #FolderFillRGB#,(Round(185 * #FolderAlphaScale#)) ; 0.55 | #FolderFillBotRGB#,(Round(198 * #FolderAlphaScale#)) ; 1.0
-UnifiedInnerGlow=135 | #FolderGlowRGB#,(Round(#FolderGlowAlpha# * #FolderAlphaScale#)) ; 0.0 | #FolderGlowRGB#,0 ; 0.65
+FolderFrontRim=135 | #FolderGlowRGB#,(Min(245, Round((#FolderBorderAlpha# + (65 * #ShowStackDeck#)) * #FolderAlphaScale#))) ; 0.0 | #FolderBorderRGB#,(Min(220, Round((#FolderBorderAlpha# + (20 * #ShowStackDeck#)) * #FolderAlphaScale#))) ; 0.5 | #FolderBorderRGB#,(Round(#FolderBorderAlpha# * #FolderAlphaScale#)) ; 1.0
+UnifiedInnerGlow=135 | #FolderGlowRGB#,(Min(240, Round((#FolderGlowAlpha# + (55 * #ShowStackDeck#)) * #FolderAlphaScale#))) ; 0.0 | #FolderGlowRGB#,0 ; 0.65
 DynamicVariables=1
 MouseActionCursorName=HAND
 LeftMouseUpAction=[!CommandMeasure MeasureToggle "TogglePanel()"]

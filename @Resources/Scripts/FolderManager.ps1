@@ -1,11 +1,13 @@
 param(
-    [ValidateSet("Initialize","LoadFolders","Manage","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","ResetLayout","SyncMonitors")]
+    [ValidateSet("Initialize","LoadFolders","Manage","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","ResetLayout","SyncMonitors")]
     [string]$Action = "Initialize",
     [string]$FolderId = "",
     [int]$FromIndex = -1,
     [int]$ToIndex = -1,
     [ValidateSet("ExpandCollapse","ElasticBounce","SubtlePop","Settle","VerticalBounce","Snap","Slide","Fade","None")]
-    [string]$AnimStyle = "ExpandCollapse"
+    [string]$AnimStyle = "ExpandCollapse",
+    [ValidateSet("Squircle","StackedDeck")]
+    [string]$FolderStyle = "Squircle"
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -1066,7 +1068,7 @@ function Show-TextPrompt([string]$Title, [string]$Prompt, [string]$Default = "")
 }
 
 function Select-Item([string]$Title, [string[]]$Items) {
-    if (!$Items -or $Items.Count -eq 0) { [Windows.Forms.MessageBox]::Show("Nothing to select yet.","Android Launcher") | Out-Null; return $null }
+    if (!$Items -or $Items.Count -eq 0) { [Windows.Forms.MessageBox]::Show("Nothing to select yet.","Icon Groups Launcher") | Out-Null; return $null }
     $form = New-Object Windows.Forms.Form
     $form.Text = $Title; $form.Width = 430; $form.Height = 155
     $form.TopMost = $true
@@ -1268,7 +1270,7 @@ function Show-FolderManager([ref]$Data) {
     $form = New-Object Windows.Forms.Form
     $form.Size = New-Object Drawing.Size(1020, 680)
     $form.MinimumSize = New-Object Drawing.Size(900, 600)
-    $form.Text = "AndroidIconGroups - Settings"
+    $form.Text = "Icon Groups - Settings"
     $form.AutoScaleMode = "Dpi"
     $form.StartPosition = "CenterScreen"
     $form.TopMost = $false
@@ -1742,6 +1744,7 @@ function Show-FolderManager([ref]$Data) {
     $appearanceView = New-Object Windows.Forms.Panel
     $appearanceView.Dock = "Fill"
     $appearanceView.AutoScroll = $true
+    $appearanceView.AutoScrollMargin = New-Object Drawing.Size(0, 16)
     $appearanceView.Visible = $false
 
     $appHeaderTitle = New-Object Windows.Forms.Label
@@ -1751,14 +1754,43 @@ function Show-FolderManager([ref]$Data) {
     $appHeaderTitle.Font = $fontTitle
 
     $appHeaderSub = New-Object Windows.Forms.Label
-    $appHeaderSub.Text = "Applies across all desktop folders. Opacity and animations update live."
+    $appHeaderSub.Text = "Applies across all desktop folders. Style, opacity, and animations update live."
     $appHeaderSub.Location = New-Object Drawing.Point(1, 30)
     $appHeaderSub.Size = New-Object Drawing.Size(520, 18)
     $appHeaderSub.Font = $fontCaption
 
-    # --- Card 1: Popup Animation ---
+    # --- Card 1: Folder Icon Style ---
+    $styleCard = New-Object ModernCard
+    $styleCard.Location = New-Object Drawing.Point(0, 58)
+    $styleCard.Size = New-Object Drawing.Size(680, 96)
+    $styleCard.CornerRadius = 10
+
+    $styleCardTitle = New-Object Windows.Forms.Label
+    $styleCardTitle.Text = "Folder Icon Style"
+    $styleCardTitle.Location = New-Object Drawing.Point(16, 13)
+    $styleCardTitle.Size = New-Object Drawing.Size(260, 20)
+    $styleCardTitle.Font = $fontSection
+
+    $styleDefs = @(
+        @{ Id = "Squircle";    Name = "Squircle";           Sub = "Classic frosted glass tile" },
+        @{ Id = "StackedDeck"; Name = "Stacked Glass Deck"; Sub = "Layered translucent cards" }
+    )
+    $styleButtons = New-Object System.Collections.Generic.List[ModernButton]
+    foreach ($sDef in $styleDefs) {
+        $sb = New-Object ModernButton
+        $sb.Text = $sDef.Name
+        $sb.Subtitle = $sDef.Sub
+        $sb.Tag = $sDef.Id
+        $sb.CornerRadius = 7
+        $sb.Font = $fontBtn
+        [void]$styleButtons.Add($sb)
+        $styleCard.Controls.Add($sb)
+    }
+    $styleCard.Controls.Add($styleCardTitle)
+
+    # --- Card 2: Popup Animation ---
     $animCard = New-Object ModernCard
-    $animCard.Location = New-Object Drawing.Point(0, 58)
+    $animCard.Location = New-Object Drawing.Point(0, 166)
     $animCard.Size = New-Object Drawing.Size(680, 188)
     $animCard.CornerRadius = 10
 
@@ -1792,9 +1824,9 @@ function Show-FolderManager([ref]$Data) {
     }
     $animCard.Controls.Add($animCardTitle)
 
-    # --- Card 2: Grid Layout & Density ---
+    # --- Card 3: Grid Layout & Density ---
     $layoutCard = New-Object ModernCard
-    $layoutCard.Location = New-Object Drawing.Point(0, 258)
+    $layoutCard.Location = New-Object Drawing.Point(0, 366)
     $layoutCard.Size = New-Object Drawing.Size(680, 96)
     $layoutCard.CornerRadius = 10
 
@@ -1854,9 +1886,9 @@ function Show-FolderManager([ref]$Data) {
 
     $layoutCard.Controls.AddRange(@($layoutCardTitle, $colsLabel, $layoutDivider, $densityLabel))
 
-    # --- Card 3: Liquid Glass Opacity ---
+    # --- Card 4: Liquid Glass Opacity ---
     $opacityCard = New-Object ModernCard
-    $opacityCard.Location = New-Object Drawing.Point(0, 366)
+    $opacityCard.Location = New-Object Drawing.Point(0, 474)
     $opacityCard.Size = New-Object Drawing.Size(680, 178)
     $opacityCard.CornerRadius = 10
 
@@ -1877,7 +1909,7 @@ function Show-FolderManager([ref]$Data) {
     $initPOp   = if ($Data.Value.PSObject.Properties['previewOpacity'] -and $null -ne $Data.Value.previewOpacity) { [int]$Data.Value.previewOpacity } else { 92 }
 
     $folderOpLabel = New-Object Windows.Forms.Label
-    $folderOpLabel.Text = "Folder Squircle"
+    $folderOpLabel.Text = "Folder Icon"
     $folderOpLabel.Location = New-Object Drawing.Point(16, 54)
     $folderOpLabel.Size = New-Object Drawing.Size(130, 22)
     $folderOpLabel.Font = $fontBase
@@ -1934,10 +1966,11 @@ function Show-FolderManager([ref]$Data) {
         $prevOpLabel,   $prevOpSlider,   $prevOpVal
     ))
 
-    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $animCard, $layoutCard, $opacityCard))
+    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $animCard, $layoutCard, $opacityCard))
 
     function script:Layout-AppearanceCards {
         $availW = [Math]::Max(580, $appearanceView.ClientSize.Width - 6)
+        $styleCard.Width = $availW
         $animCard.Width = $availW
         $layoutCard.Width = $availW
         $opacityCard.Width = $availW
@@ -1945,6 +1978,12 @@ function Show-FolderManager([ref]$Data) {
         $padX = 16
         $gapX = 10
         $gapY = 8
+
+        $styleTileW = [Math]::Floor(($availW - ($padX * 2) - $gapX) / 2)
+        for ($sIdx = 0; $sIdx -lt $styleButtons.Count; $sIdx++) {
+            $styleButtons[$sIdx].Location = New-Object Drawing.Point(($padX + ($sIdx * ($styleTileW + $gapX))), 42)
+            $styleButtons[$sIdx].Size = New-Object Drawing.Size($styleTileW, 42)
+        }
         $tileW = [Math]::Floor(($availW - ($padX * 2) - ($gapX * 2)) / 3)
         $tileH = 42
         for ($idx = 0; $idx -lt $animButtons.Count; $idx++) {
@@ -2100,7 +2139,7 @@ function Show-FolderManager([ref]$Data) {
         $appHeaderTitle.BackColor = $t.Canvas; $appHeaderTitle.ForeColor = $t.TextPrimary
         $appHeaderSub.BackColor = $t.Canvas;   $appHeaderSub.ForeColor = $t.TextMuted
 
-        foreach ($card in @($animCard, $layoutCard, $opacityCard)) {
+        foreach ($card in @($styleCard, $animCard, $layoutCard, $opacityCard)) {
             $card.OuterBackColor = $t.Canvas
             $card.CardBackColor = $t.Card
             $card.BorderColor = $t.Border
@@ -2108,6 +2147,7 @@ function Show-FolderManager([ref]$Data) {
             $card.Invalidate()
         }
 
+        $styleCardTitle.BackColor = $t.Card;   $styleCardTitle.ForeColor = $t.TextPrimary
         $animCardTitle.BackColor = $t.Card;    $animCardTitle.ForeColor = $t.TextPrimary
         $layoutCardTitle.BackColor = $t.Card;  $layoutCardTitle.ForeColor = $t.TextPrimary
         $opacityCardTitle.BackColor = $t.Card; $opacityCardTitle.ForeColor = $t.TextPrimary
@@ -2115,6 +2155,7 @@ function Show-FolderManager([ref]$Data) {
         $densityLabel.BackColor = $t.Card;     $densityLabel.ForeColor = $t.TextMuted
         $layoutDivider.BackColor = $t.Divider
 
+        foreach ($sb in $styleButtons) { Style-Btn $sb $t "Segment" $t.Card }
         foreach ($ab in $animButtons) { Style-Btn $ab $t "Segment" $t.Card }
         foreach ($cb in $colButtons) { Style-Btn $cb $t "Segment" $t.Card }
         foreach ($db in $densityButtons) { Style-Btn $db $t "Segment" $t.Card }
@@ -2269,6 +2310,11 @@ function Show-FolderManager([ref]$Data) {
     }
 
     function script:Sync-AppearanceSelections {
+        $curStyle = if ($Data.Value.PSObject.Properties['folderStyle'] -and $Data.Value.folderStyle) { [string]$Data.Value.folderStyle } else { "Squircle" }
+        foreach ($sb in $styleButtons) {
+            $sb.IsActive = ([string]$sb.Tag -eq $curStyle)
+        }
+
         $curAnim = if ($Data.Value.animation) { [string]$Data.Value.animation } else { "ExpandCollapse" }
         foreach ($ab in $animButtons) {
             $ab.IsActive = ([string]$ab.Tag -eq $curAnim)
@@ -2737,6 +2783,58 @@ function Show-FolderManager([ref]$Data) {
     # =========================================================================
     # GLOBAL APPEARANCE EVENTS
     # =========================================================================
+    foreach ($sb in $styleButtons) {
+        $sb.Add_Click({
+            param($sender, $e)
+            $chosenStyle = [string]$sender.Tag
+            if (!$chosenStyle) { return }
+            $currentStyle = if ($Data.Value.PSObject.Properties['folderStyle'] -and $Data.Value.folderStyle) { [string]$Data.Value.folderStyle } else { "Squircle" }
+            if ($currentStyle -eq $chosenStyle) { return }
+
+            if ($Data.Value.PSObject.Properties['folderStyle']) { $Data.Value.folderStyle = $chosenStyle }
+            else { $Data.Value | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $chosenStyle -Force }
+
+            $showDeckVal = if ($chosenStyle -eq "StackedDeck") { "1" } else { "0" }
+            $skinName = Split-Path -Leaf $Root
+            $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+
+            $allHaveLiveVar = ($folderNames.Count -gt 0)
+            foreach ($folderName in $folderNames) {
+                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                if (!(Test-Path $iniPath)) { $allHaveLiveVar = $false; break }
+                $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                if ($rawCheck -notmatch '(?m)^ShowStackDeck=') { $allHaveLiveVar = $false; break }
+            }
+
+            if ($allHaveLiveVar) {
+                Save-Data $Data.Value
+                $bangList = New-Object System.Collections.Generic.List[string]
+                $meterBang = if ($chosenStyle -eq "StackedDeck") { "!ShowMeter" } else { "!HideMeter" }
+                foreach ($folderName in $folderNames) {
+                    $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $updated = [Regex]::Replace($raw, '(?m)^FolderStyle=.*$', "FolderStyle=$chosenStyle")
+                    $updated = [Regex]::Replace($updated, '(?m)^ShowStackDeck=.*$', "ShowStackDeck=$showDeckVal")
+                    if ($updated -ne $raw) {
+                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    }
+                    $cfg = "$skinName\Folders\$folderName"
+                    $bangList.Add("[!SetVariable FolderStyle `"$chosenStyle`" `"$cfg`"]")
+                    $bangList.Add("[!SetVariable ShowStackDeck `"$showDeckVal`" `"$cfg`"]")
+                    $bangList.Add("[$meterBang FolderStackDeck `"$cfg`"]")
+                    $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
+                }
+                Invoke-RainmeterBangs @($bangList)
+            } else {
+                Commit-ManagerChanges
+            }
+
+            Sync-AppearanceSelections
+            $styleLabel = if ($chosenStyle -eq "StackedDeck") { "Stacked Glass Deck" } else { "Squircle" }
+            $statusLabel.Text = "Applied '$styleLabel' folder icon style to all folders."
+        })
+    }
+
     foreach ($ab in $animButtons) {
         $ab.Add_Click({
             param($sender, $e)
@@ -3192,6 +3290,9 @@ function Load-Data {
     if (!$data.PSObject.Properties['gridDensity'] -or [string]::IsNullOrWhiteSpace($data.gridDensity)) {
         $data | Add-Member -NotePropertyName "gridDensity" -NotePropertyValue "Standard" -Force
     }
+    if (!$data.PSObject.Properties['folderStyle'] -or [string]::IsNullOrWhiteSpace($data.folderStyle)) {
+        $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue "Squircle" -Force
+    }
     if (!$data.PSObject.Properties['darkMode'] -or $null -eq $data.darkMode) {
         $data | Add-Member -NotePropertyName "darkMode" -NotePropertyValue $true -Force
     }
@@ -3352,6 +3453,9 @@ function Write-Launcher($Data) {
     }
 
     $animMode = if ($Data.PSObject.Properties['animation'] -and $Data.animation) { [string]$Data.animation } else { "ExpandCollapse" }
+    $folderStyleMode = if ($Data.PSObject.Properties['folderStyle'] -and $Data.folderStyle) { [string]$Data.folderStyle } else { "Squircle" }
+    if ($folderStyleMode -notin @("Squircle", "StackedDeck")) { $folderStyleMode = "Squircle" }
+    $showStackDeck = if ($folderStyleMode -eq "StackedDeck") { 1 } else { 0 }
     $validNames = @(Get-FolderDirectoryNames $folders)
 
     $fOp = if ($Data.PSObject.Properties['folderOpacity'] -and $null -ne $Data.folderOpacity) { [int]$Data.folderOpacity } else { 100 }
@@ -3423,6 +3527,8 @@ function Write-Launcher($Data) {
         $folderLines.Add("FolderID=$folderId")
         $folderLines.Add("FolderName=$(Escape-Ini ([string]$folder.name))")
         $folderLines.Add("AnimStyle=$animMode")
+        $folderLines.Add("FolderStyle=$folderStyleMode")
+        $folderLines.Add("ShowStackDeck=$showStackDeck")
         $folderLines.Add("FolderAlphaScale=$folderAlphaScale")
         $folderLines.Add("PopupAlphaScale=$popupAlphaScale")
         $folderLines.Add("PreviewAlpha=$previewAlpha")
@@ -3806,6 +3912,14 @@ switch ($Action) {
     }
     "SetAnimation" {
         $data.animation = $AnimStyle
+        Save-Data $data
+        $sync = Write-Launcher $data
+        Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+        exit 0
+    }
+    "SetFolderStyle" {
+        if ($data.PSObject.Properties['folderStyle']) { $data.folderStyle = $FolderStyle }
+        else { $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $FolderStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
         Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)

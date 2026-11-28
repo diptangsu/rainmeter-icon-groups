@@ -18,26 +18,26 @@ jobs:
       - name: Stage clean skin package
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          mkdir -p dist/Skins/AndroidIconGroups/@Resources/Scripts
-          mkdir -p dist/Skins/AndroidIconGroups/Icons
+          mkdir -p dist/Skins/IconGroups/@Resources/Scripts
+          mkdir -p dist/Skins/IconGroups/Icons
           mkdir -p out
 
-          cp Launcher.ini dist/Skins/AndroidIconGroups/
-          cp @Resources/FolderTemplate.inc dist/Skins/AndroidIconGroups/@Resources/
-          cp @Resources/Scripts/*.ps1 dist/Skins/AndroidIconGroups/@Resources/Scripts/
-          cp @Resources/Scripts/*.lua dist/Skins/AndroidIconGroups/@Resources/Scripts/
+          cp Launcher.ini dist/Skins/IconGroups/
+          cp @Resources/FolderTemplate.inc dist/Skins/IconGroups/@Resources/
+          cp @Resources/Scripts/*.ps1 dist/Skins/IconGroups/@Resources/Scripts/
+          cp @Resources/Scripts/*.lua dist/Skins/IconGroups/@Resources/Scripts/
 
           # Ship only default fallback icons, never personal extracted icons
-          cp Icons/app_default.png dist/Skins/AndroidIconGroups/Icons/ 2>/dev/null || true
-          cp Icons/folder.png dist/Skins/AndroidIconGroups/Icons/ 2>/dev/null || true
+          cp Icons/app_default.png dist/Skins/IconGroups/Icons/ 2>/dev/null || true
+          cp Icons/folder.png dist/Skins/IconGroups/Icons/ 2>/dev/null || true
 
           cat <<EOF > dist/RMSKIN.ini
           [rmskin]
-          Name=AndroidIconGroups
+          Name=IconGroups
           Author=${GITHUB_REPOSITORY_OWNER}
           Version=${VERSION}
           LoadType=Skin
-          Load=AndroidIconGroups\Launcher.ini
+          Load=IconGroups\Launcher.ini
           MinimumRainmeter=4.5.0
           MinimumWindows=10.0
           EOF
@@ -48,7 +48,7 @@ jobs:
         with:
           path: dist
           dir-out: out
-          title: AndroidIconGroups
+          title: IconGroups
           version: ${{ github.ref_name }}
 
       - name: Publish GitHub Release
