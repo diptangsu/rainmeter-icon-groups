@@ -1482,6 +1482,7 @@ function Show-FolderManager([ref]$Data) {
     $statusLabel.Font = $fontCaption
     $statusLabel.TextAlign = "BottomLeft"
     $statusLabel.Text = "Ready. Select a folder on the left or open Global Appearance."
+    $statusLabel.UseMnemonic = $false
     $statusBar.Controls.Add($statusLabel)
 
     $contentHost = New-Object Windows.Forms.Panel
@@ -1796,6 +1797,7 @@ function Show-FolderManager([ref]$Data) {
 
     $animCardTitle = New-Object Windows.Forms.Label
     $animCardTitle.Text = "Open & Close Animation"
+    $animCardTitle.UseMnemonic = $false
     $animCardTitle.Location = New-Object Drawing.Point(16, 13)
     $animCardTitle.Size = New-Object Drawing.Size(260, 20)
     $animCardTitle.Font = $fontSection
@@ -2962,7 +2964,7 @@ function Show-FolderManager([ref]$Data) {
     })
     $folderOpSlider.Add_ValueCommitted({
         Apply-OpacityLive $true
-        $statusLabel.Text = "Updated folder squircle opacity to $($folderOpSlider.Value)%."
+        $statusLabel.Text = "Updated folder icon opacity to $($folderOpSlider.Value)%."
     })
 
     $popupOpSlider.Add_ValueChanged({
