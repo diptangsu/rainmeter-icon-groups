@@ -16,6 +16,26 @@ local GLOW_PAD_T = 12
 local GLOW_PAD_B = 16
 local MAX_MONITORS = 16
 
+local HOVER_METERS = {
+    Default         = 'HoverHighlight',
+    TintedSheen     = 'HoverSheen',
+    RadialSpotlight = 'HoverSpotlight',
+    IconLift        = 'HoverLift',
+    CornerBrackets  = 'HoverBrackets'
+}
+
+local function GetHoverStyle()
+    local s = SKIN:GetVariable('HoverStyle')
+    if not s or s == '' then return 'Default' end
+    s = s:gsub('%s+', '')
+    if HOVER_METERS[s] then return s end
+    return 'Default'
+end
+
+local function GetActiveHoverMeter(style)
+    return HOVER_METERS[style or GetHoverStyle()] or 'HoverHighlight'
+end
+
 local floor = math.floor
 local ceil = math.ceil
 local min = math.min
@@ -45,6 +65,9 @@ function Initialize()
     selectedIdx = -1
 
     hoveredIdx = -1
+    liftedIdx = -1
+    lastLiftPx = 0
+    activeHoverMeter = GetActiveHoverMeter()
     hoverAlpha = 0
     hoverTarget = 0
     hoverStartTime = 0
@@ -147,12 +170,32 @@ function RestoreIcon(idx)
     )
 end
 
+local function BuildIconLiftBang(idx, liftPx)
+    if idx == nil or idx < 0 or idx == selectedIdx then return '' end
+    local col = idx % cachedCols
+    local row = floor(idx / cachedCols)
+    local baseIconY = cachedPadY + (row * cachedCellH)
+    local iconName = 'AppIcon_' .. idx
+    return '[!SetOption ' .. iconName .. ' Y "(#*PanelY*# + ' .. (baseIconY - liftPx) .. ')"][!UpdateMeter ' .. iconName .. ']'
+end
+
+local function ClearLiftedIcon()
+    if liftedIdx ~= nil and liftedIdx >= 0 then
+        if liftedIdx ~= selectedIdx then
+            RestoreIcon(liftedIdx)
+        end
+        liftedIdx = -1
+        lastLiftPx = 0
+    end
+end
+
 function ResetHover()
+    ClearLiftedIcon()
     hoveredIdx = -1
     hoverAlpha = 0
     hoverTarget = 0
     lastHoverAlpha = 0
-    SKIN:Bang('[!SetVariable HoverAlpha 0][!HideMeter HoverHighlight][!UpdateMeter HoverHighlight]')
+    SKIN:Bang('[!SetVariable HoverAlpha 0][!HideMeterGroup HoverMeters][!UpdateMeterGroup HoverMeters]')
 end
 
 function HoverApp(idx)
@@ -163,22 +206,51 @@ function HoverApp(idx)
         return
     end
 
+    local style = GetHoverStyle()
+    local meterName = GetActiveHoverMeter(style)
+
     local col = idx % cachedCols
     local row = floor(idx / cachedCols)
     local baseIconY = cachedPadY + (row * cachedCellH)
+    local relCenterX = cachedPadX + (col * cachedCellW) + floor(cachedCellW / 2)
     local hoverW, hoverH = GetTileBoxSize(idx)
     local relBoxX = cachedPadX + (col * cachedCellW) + 3
     local relBoxY = baseIconY - 6
+    local spotR = cachedIsCompact and 30 or 36
+    local spotX = relCenterX - spotR
+    local spotY = (baseIconY + floor(cachedIconSize / 2)) - spotR
+    local liftW = cachedIconSize + 8
+    local liftX = relCenterX - floor(liftW / 2)
+    local liftY = baseIconY + cachedIconSize - 5
 
     local bangs = {}
-    if hoveredIdx ~= idx then
+    if hoveredIdx ~= idx or activeHoverMeter ~= meterName then
+        if liftedIdx >= 0 and (liftedIdx ~= idx or style ~= 'IconLift') then
+            ClearLiftedIcon()
+        end
+        if style == 'IconLift' and hoveredIdx ~= idx then
+            hoverAlpha = 0.2
+            lastHoverAlpha = -1
+            liftedIdx = idx
+            lastLiftPx = 0
+        elseif style == 'IconLift' then
+            liftedIdx = idx
+        end
         hoveredIdx = idx
+        activeHoverMeter = meterName
         bangs[#bangs + 1] =
+            '[!HideMeterGroup HoverMeters]' ..
             '[!SetVariable HoverX ' .. relBoxX .. ']' ..
             '[!SetVariable HoverY ' .. relBoxY .. ']' ..
             '[!SetVariable HoverW ' .. hoverW .. ']' ..
             '[!SetVariable HoverH ' .. hoverH .. ']' ..
-            '[!ShowMeter HoverHighlight][!UpdateMeter HoverHighlight][!Redraw]'
+            '[!SetVariable HoverSpotX ' .. spotX .. ']' ..
+            '[!SetVariable HoverSpotY ' .. spotY .. ']' ..
+            '[!SetVariable HoverSpotR ' .. spotR .. ']' ..
+            '[!SetVariable HoverLiftX ' .. liftX .. ']' ..
+            '[!SetVariable HoverLiftY ' .. liftY .. ']' ..
+            '[!SetVariable HoverLiftW ' .. liftW .. ']' ..
+            '[!ShowMeter ' .. meterName .. '][!UpdateMeter ' .. meterName .. '][!Redraw]'
     end
 
     hoverTarget = 1
@@ -209,6 +281,9 @@ function SelectApp(idx)
     if selectedIdx >= 0 and selectedIdx ~= idx then
         RestoreIcon(selectedIdx)
     end
+    if liftedIdx >= 0 and liftedIdx ~= idx then
+        ClearLiftedIcon()
+    end
 
     selectedIdx = idx
     local col = idx % cachedCols
@@ -228,12 +303,14 @@ function SelectApp(idx)
     local relBoxY = baseIconY - 6
 
     local hoverClearBang = ''
-    if hoveredIdx == idx then
+    if hoveredIdx == idx or liftedIdx == idx then
         hoveredIdx = -1
+        liftedIdx = -1
+        lastLiftPx = 0
         hoverAlpha = 0
         hoverTarget = 0
         lastHoverAlpha = 0
-        hoverClearBang = '[!SetVariable HoverAlpha 0][!HideMeter HoverHighlight][!UpdateMeter HoverHighlight]'
+        hoverClearBang = '[!SetVariable HoverAlpha 0][!HideMeterGroup HoverMeters][!UpdateMeterGroup HoverMeters]'
     end
 
     SKIN:Bang(
@@ -440,25 +517,41 @@ function Update()
             hoverAlpha = hoverTarget
         end
 
+        local style = GetHoverStyle()
+        local meterName = GetActiveHoverMeter(style)
+        activeHoverMeter = meterName
+
         local bangs = {}
         local needHoverRedraw = false
         if hoverAlpha ~= lastHoverAlpha then
             lastHoverAlpha = hoverAlpha
             bangs[#bangs + 1] = '[!SetVariable HoverAlpha ' .. hoverAlpha .. ']'
+            if style == 'IconLift' and liftedIdx >= 0 and liftedIdx ~= selectedIdx then
+                local liftPx = floor(4 * hoverAlpha + 0.5)
+                if liftPx ~= lastLiftPx then
+                    lastLiftPx = liftPx
+                    bangs[#bangs + 1] = BuildIconLiftBang(liftedIdx, liftPx)
+                end
+            end
             needHoverRedraw = true
         end
 
         if hoverAlpha == hoverTarget then
             if hoverTarget == 0 then
+                if liftedIdx >= 0 and liftedIdx ~= selectedIdx then
+                    bangs[#bangs + 1] = BuildIconLiftBang(liftedIdx, 0)
+                end
+                liftedIdx = -1
+                lastLiftPx = 0
                 hoveredIdx = -1
-                bangs[#bangs + 1] = '[!HideMeter HoverHighlight]'
+                bangs[#bangs + 1] = '[!HideMeterGroup HoverMeters]'
                 needHoverRedraw = true
             end
             bangs[#bangs + 1] = '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]'
         end
 
         if needHoverRedraw then
-            bangs[#bangs + 1] = '[!UpdateMeter HoverHighlight][!Redraw]'
+            bangs[#bangs + 1] = '[!UpdateMeter ' .. meterName .. '][!Redraw]'
         end
 
         if #bangs > 0 then
@@ -741,6 +834,7 @@ function OpenPanel()
         RestoreIcon(selectedIdx)
         selectedIdx = -1
     end
+    ClearLiftedIcon()
 
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
 
@@ -884,7 +978,7 @@ function OpenPanel()
         '[!SetVariable IconOffsetY ' .. iconOffsetY .. ']' ..
         '[!SetVariable PanelX ' .. panelX .. ']' ..
         '[!SetVariable PanelY ' .. panelY .. ']' ..
-        '[!ShowMeterGroup PanelContent][!HideMeter SelectionHighlight][!HideMeter HoverHighlight]'
+        '[!ShowMeterGroup PanelContent][!HideMeter SelectionHighlight][!HideMeterGroup HoverMeters]'
 
     local moveBang = ''
     if newSkinX ~= nil and newSkinY ~= nil and (newSkinX ~= skinX or newSkinY ~= skinY) then
@@ -917,6 +1011,7 @@ function ClosePanel()
         RestoreIcon(selectedIdx)
         selectedIdx = -1
     end
+    ClearLiftedIcon()
 
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
 
@@ -931,14 +1026,15 @@ function ClosePanel()
         animStartProgress = (animProgress > 0) and animProgress or 1
         animStartTime = clock()
         SKIN:Bang(
-            '[!HideMeterGroup PanelHitboxes][!HideMeter SelectionHighlight][!HideMeter HoverHighlight]' ..
-            '[!SetVariable HoverAlpha 0][!UpdateMeter HoverHighlight]' ..
+            '[!HideMeterGroup PanelHitboxes][!HideMeter SelectionHighlight][!HideMeterGroup HoverMeters]' ..
+            '[!SetVariable HoverAlpha 0][!UpdateMeterGroup HoverMeters]' ..
             '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]'
         )
     end
 end
 
 function FinishClose(immediate)
+    ClearLiftedIcon()
     isOpen = false
     animState = "idle"
     animProgress = 0
@@ -959,7 +1055,7 @@ function FinishClose(immediate)
     local needsMove = (savedOrigX ~= nil and savedOrigY ~= nil) and (didMove or curX ~= savedOrigX or curY ~= savedOrigY)
 
     local resetBang =
-        '[!HideMeterGroup PanelContent][!HideMeterGroup PanelHitboxes][!HideMeter SelectionHighlight][!HideMeter HoverHighlight]' ..
+        '[!HideMeterGroup PanelContent][!HideMeterGroup PanelHitboxes][!HideMeter SelectionHighlight][!HideMeterGroup HoverMeters]' ..
         '[!SetVariable IsOpen 0][!SetVariable HoverAlpha 0]' ..
         '[!SetVariable AnimScale 1][!SetVariable AnimAlpha 0]' ..
         '[!SetVariable AnimShiftX 0][!SetVariable AnimShiftY 0]' ..
@@ -987,6 +1083,7 @@ function ClosePanelInstant()
         RestoreIcon(selectedIdx)
         selectedIdx = -1
     end
+    ClearLiftedIcon()
     if isOpen then
         FinishClose(true)
     else

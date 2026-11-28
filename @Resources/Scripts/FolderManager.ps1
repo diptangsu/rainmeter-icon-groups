@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("Initialize","LoadFolders","Manage","ToggleFolders","ShowFolders","HideFolders","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","ResetLayout","SyncMonitors")]
+    [ValidateSet("Initialize","LoadFolders","Manage","ToggleFolders","ShowFolders","HideFolders","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","SetHoverStyle","ResetLayout","SyncMonitors")]
     [string]$Action = "Initialize",
     [string]$FolderId = "",
     [int]$FromIndex = -1,
@@ -8,6 +8,8 @@ param(
     [string]$AnimStyle = "ExpandCollapse",
     [ValidateSet("Squircle","StackedDeck")]
     [string]$FolderStyle = "Squircle",
+    [ValidateSet("Default","TintedSheen","RadialSpotlight","IconLift","CornerBrackets")]
+    [string]$HoverStyle = "Default",
     [string]$LauncherConfig = ""
 )
 
@@ -1840,9 +1842,41 @@ function Show-FolderManager([ref]$Data) {
     }
     $styleCard.Controls.Add($styleCardTitle)
 
-    # --- Card 2: Popup Animation ---
+    # --- Card 2: Shortcut Hover Feedback ---
+    $hoverCard = New-Object ModernCard
+    $hoverCard.Location = New-Object Drawing.Point(0, 166)
+    $hoverCard.Size = New-Object Drawing.Size(680, 148)
+    $hoverCard.CornerRadius = 10
+
+    $hoverCardTitle = New-Object Windows.Forms.Label
+    $hoverCardTitle.Text = "Shortcut Hover Feedback"
+    $hoverCardTitle.Location = New-Object Drawing.Point(16, 13)
+    $hoverCardTitle.Size = New-Object Drawing.Size(260, 20)
+    $hoverCardTitle.Font = $fontSection
+
+    $hoverDefs = @(
+        @{ Id = "Default";         Name = "Glass Tile";             Sub = "Default frosted highlight" },
+        @{ Id = "TintedSheen";     Name = "Tinted Glass Sheen";     Sub = "Diagonal tinted bevel" },
+        @{ Id = "RadialSpotlight"; Name = "Radial Icon Spotlight";  Sub = "Soft halo behind icon" },
+        @{ Id = "IconLift";        Name = "Icon Lift";              Sub = "Dock lift + soft shadow" },
+        @{ Id = "CornerBrackets";  Name = "Corner Bracket Reticle"; Sub = "Crisp corner reticle ticks" }
+    )
+    $hoverButtons = New-Object System.Collections.Generic.List[ModernButton]
+    foreach ($hDef in $hoverDefs) {
+        $hb = New-Object ModernButton
+        $hb.Text = $hDef.Name
+        $hb.Subtitle = $hDef.Sub
+        $hb.Tag = $hDef.Id
+        $hb.CornerRadius = 7
+        $hb.Font = $fontBtn
+        [void]$hoverButtons.Add($hb)
+        $hoverCard.Controls.Add($hb)
+    }
+    $hoverCard.Controls.Add($hoverCardTitle)
+
+    # --- Card 3: Popup Animation ---
     $animCard = New-Object ModernCard
-    $animCard.Location = New-Object Drawing.Point(0, 166)
+    $animCard.Location = New-Object Drawing.Point(0, 326)
     $animCard.Size = New-Object Drawing.Size(680, 188)
     $animCard.CornerRadius = 10
 
@@ -1877,9 +1911,9 @@ function Show-FolderManager([ref]$Data) {
     }
     $animCard.Controls.Add($animCardTitle)
 
-    # --- Card 3: Grid Layout & Density ---
+    # --- Card 4: Grid Layout & Density ---
     $layoutCard = New-Object ModernCard
-    $layoutCard.Location = New-Object Drawing.Point(0, 366)
+    $layoutCard.Location = New-Object Drawing.Point(0, 526)
     $layoutCard.Size = New-Object Drawing.Size(680, 96)
     $layoutCard.CornerRadius = 10
 
@@ -1939,9 +1973,9 @@ function Show-FolderManager([ref]$Data) {
 
     $layoutCard.Controls.AddRange(@($layoutCardTitle, $colsLabel, $layoutDivider, $densityLabel))
 
-    # --- Card 4: Liquid Glass Opacity ---
+    # --- Card 5: Liquid Glass Opacity ---
     $opacityCard = New-Object ModernCard
-    $opacityCard.Location = New-Object Drawing.Point(0, 474)
+    $opacityCard.Location = New-Object Drawing.Point(0, 634)
     $opacityCard.Size = New-Object Drawing.Size(680, 178)
     $opacityCard.CornerRadius = 10
 
@@ -2019,11 +2053,12 @@ function Show-FolderManager([ref]$Data) {
         $prevOpLabel,   $prevOpSlider,   $prevOpVal
     ))
 
-    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $animCard, $layoutCard, $opacityCard))
+    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $hoverCard, $animCard, $layoutCard, $opacityCard))
 
     function script:Layout-AppearanceCards {
         $availW = [Math]::Max(580, $appearanceView.ClientSize.Width - 6)
         $styleCard.Width = $availW
+        $hoverCard.Width = $availW
         $animCard.Width = $availW
         $layoutCard.Width = $availW
         $opacityCard.Width = $availW
@@ -2037,8 +2072,15 @@ function Show-FolderManager([ref]$Data) {
             $styleButtons[$sIdx].Location = New-Object Drawing.Point(($padX + ($sIdx * ($styleTileW + $gapX))), 42)
             $styleButtons[$sIdx].Size = New-Object Drawing.Size($styleTileW, 42)
         }
+
         $tileW = [Math]::Floor(($availW - ($padX * 2) - ($gapX * 2)) / 3)
         $tileH = 42
+        for ($hIdx = 0; $hIdx -lt $hoverButtons.Count; $hIdx++) {
+            $hc = $hIdx % 3
+            $hr = [Math]::Floor($hIdx / 3)
+            $hoverButtons[$hIdx].Location = New-Object Drawing.Point(($padX + ($hc * ($tileW + $gapX))), (42 + ($hr * ($tileH + $gapY))))
+            $hoverButtons[$hIdx].Size = New-Object Drawing.Size($tileW, $tileH)
+        }
         for ($idx = 0; $idx -lt $animButtons.Count; $idx++) {
             $c = $idx % 3
             $r = [Math]::Floor($idx / 3)
@@ -2201,7 +2243,7 @@ function Show-FolderManager([ref]$Data) {
         $appHeaderTitle.BackColor = $t.Canvas; $appHeaderTitle.ForeColor = $t.TextPrimary
         $appHeaderSub.BackColor = $t.Canvas;   $appHeaderSub.ForeColor = $t.TextMuted
 
-        foreach ($card in @($styleCard, $animCard, $layoutCard, $opacityCard)) {
+        foreach ($card in @($styleCard, $hoverCard, $animCard, $layoutCard, $opacityCard)) {
             $card.OuterBackColor = $t.Canvas
             $card.CardBackColor = $t.Card
             $card.BorderColor = $t.Border
@@ -2210,6 +2252,7 @@ function Show-FolderManager([ref]$Data) {
         }
 
         $styleCardTitle.BackColor = $t.Card;   $styleCardTitle.ForeColor = $t.TextPrimary
+        $hoverCardTitle.BackColor = $t.Card;   $hoverCardTitle.ForeColor = $t.TextPrimary
         $animCardTitle.BackColor = $t.Card;    $animCardTitle.ForeColor = $t.TextPrimary
         $layoutCardTitle.BackColor = $t.Card;  $layoutCardTitle.ForeColor = $t.TextPrimary
         $opacityCardTitle.BackColor = $t.Card; $opacityCardTitle.ForeColor = $t.TextPrimary
@@ -2218,6 +2261,7 @@ function Show-FolderManager([ref]$Data) {
         $layoutDivider.BackColor = $t.Divider
 
         foreach ($sb in $styleButtons) { Style-Btn $sb $t "Segment" $t.Card }
+        foreach ($hb in $hoverButtons) { Style-Btn $hb $t "Segment" $t.Card }
         foreach ($ab in $animButtons) { Style-Btn $ab $t "Segment" $t.Card }
         foreach ($cb in $colButtons) { Style-Btn $cb $t "Segment" $t.Card }
         foreach ($db in $densityButtons) { Style-Btn $db $t "Segment" $t.Card }
@@ -2440,6 +2484,11 @@ function Show-FolderManager([ref]$Data) {
         $curStyle = if ($Data.Value.PSObject.Properties['folderStyle'] -and $Data.Value.folderStyle) { [string]$Data.Value.folderStyle } else { "Squircle" }
         foreach ($sb in $styleButtons) {
             $sb.IsActive = ([string]$sb.Tag -eq $curStyle)
+        }
+
+        $curHover = if ($Data.Value.PSObject.Properties['hoverStyle'] -and $Data.Value.hoverStyle) { [string]$Data.Value.hoverStyle } else { "Default" }
+        foreach ($hb in $hoverButtons) {
+            $hb.IsActive = ([string]$hb.Tag -eq $curHover)
         }
 
         $curAnim = if ($Data.Value.animation) { [string]$Data.Value.animation } else { "ExpandCollapse" }
@@ -3084,6 +3133,52 @@ function Show-FolderManager([ref]$Data) {
         })
     }
 
+    foreach ($hb in $hoverButtons) {
+        $hb.Add_Click({
+            param($sender, $e)
+            $chosenHover = [string]$sender.Tag
+            if (!$chosenHover) { return }
+            $currentHover = if ($Data.Value.PSObject.Properties['hoverStyle'] -and $Data.Value.hoverStyle) { [string]$Data.Value.hoverStyle } else { "Default" }
+            if ($currentHover -eq $chosenHover) { return }
+
+            if ($Data.Value.PSObject.Properties['hoverStyle']) { $Data.Value.hoverStyle = $chosenHover }
+            else { $Data.Value | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue $chosenHover -Force }
+
+            $skinName = Split-Path -Leaf $Root
+            $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+
+            $allHaveHoverVar = ($folderNames.Count -gt 0)
+            foreach ($folderName in $folderNames) {
+                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                if (!(Test-Path $iniPath)) { $allHaveHoverVar = $false; break }
+                $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                if ($rawCheck -notmatch '(?m)^HoverStyle=') { $allHaveHoverVar = $false; break }
+            }
+
+            if ($allHaveHoverVar) {
+                Save-Data $Data.Value
+                $bangList = New-Object System.Collections.Generic.List[string]
+                foreach ($folderName in $folderNames) {
+                    $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $updated = [Regex]::Replace($raw, '(?m)^HoverStyle=.*$', "HoverStyle=$chosenHover")
+                    if ($updated -ne $raw) {
+                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    }
+                    $cfg = "$skinName\Folders\$folderName"
+                    $bangList.Add("[!SetVariable HoverStyle `"$chosenHover`" `"$cfg`"]")
+                    $bangList.Add("[!HideMeterGroup HoverMeters `"$cfg`"][!Redraw `"$cfg`"]")
+                }
+                Invoke-RainmeterBangs @($bangList)
+            } else {
+                Commit-ManagerChanges
+            }
+
+            Sync-AppearanceSelections
+            $statusLabel.Text = "Applied '$($sender.Text)' hover feedback style to all folders."
+        })
+    }
+
     foreach ($ab in $animButtons) {
         $ab.Add_Click({
             param($sender, $e)
@@ -3559,6 +3654,9 @@ function Load-Data {
     if (!$data.PSObject.Properties['folderStyle'] -or [string]::IsNullOrWhiteSpace($data.folderStyle)) {
         $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue "Squircle" -Force
     }
+    if (!$data.PSObject.Properties['hoverStyle'] -or [string]::IsNullOrWhiteSpace($data.hoverStyle)) {
+        $data | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue "Default" -Force
+    }
     if (!$data.PSObject.Properties['darkMode'] -or $null -eq $data.darkMode) {
         $data | Add-Member -NotePropertyName "darkMode" -NotePropertyValue $true -Force
     }
@@ -3725,6 +3823,8 @@ function Write-Launcher($Data) {
     $folderStyleMode = if ($Data.PSObject.Properties['folderStyle'] -and $Data.folderStyle) { [string]$Data.folderStyle } else { "Squircle" }
     if ($folderStyleMode -notin @("Squircle", "StackedDeck")) { $folderStyleMode = "Squircle" }
     $showStackDeck = if ($folderStyleMode -eq "StackedDeck") { 1 } else { 0 }
+    $hoverStyleMode = if ($Data.PSObject.Properties['hoverStyle'] -and $Data.hoverStyle) { [string]$Data.hoverStyle } else { "Default" }
+    if ($hoverStyleMode -notin @("Default", "TintedSheen", "RadialSpotlight", "IconLift", "CornerBrackets")) { $hoverStyleMode = "Default" }
     $validNames = @(Get-FolderDirectoryNames $folders)
 
     $fOp = if ($Data.PSObject.Properties['folderOpacity'] -and $null -ne $Data.folderOpacity) { [int]$Data.folderOpacity } else { 100 }
@@ -3798,6 +3898,7 @@ function Write-Launcher($Data) {
         $folderLines.Add("AnimStyle=$animMode")
         $folderLines.Add("FolderStyle=$folderStyleMode")
         $folderLines.Add("ShowStackDeck=$showStackDeck")
+        $folderLines.Add("HoverStyle=$hoverStyleMode")
         $folderLines.Add("FolderAlphaScale=$folderAlphaScale")
         $folderLines.Add("PopupAlphaScale=$popupAlphaScale")
         $folderLines.Add("PreviewAlpha=$previewAlpha")
@@ -4314,6 +4415,14 @@ switch ($Action) {
     "SetFolderStyle" {
         if ($data.PSObject.Properties['folderStyle']) { $data.folderStyle = $FolderStyle }
         else { $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $FolderStyle -Force }
+        Save-Data $data
+        $sync = Write-Launcher $data
+        Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+        exit 0
+    }
+    "SetHoverStyle" {
+        if ($data.PSObject.Properties['hoverStyle']) { $data.hoverStyle = $HoverStyle }
+        else { $data | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue $HoverStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
         Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)

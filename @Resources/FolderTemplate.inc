@@ -22,6 +22,12 @@ HoverY=0
 HoverW=98
 HoverH=88
 HoverAlpha=0
+HoverSpotX=0
+HoverSpotY=0
+HoverSpotR=36
+HoverLiftX=0
+HoverLiftY=0
+HoverLiftW=48
 
 [MeasureToggle]
 Measure=Script
@@ -119,12 +125,66 @@ Hidden=1
 DynamicVariables=1
 LeftMouseUpAction=[!CommandMeasure MeasureToggle "ClearSelection()"]
 
-; Idle-only highlight meters (excluded from PanelContent so they skip animation ticks)
+; Idle-only hover feedback meters (excluded from PanelContent so they skip animation ticks)
 [HoverHighlight]
 Meter=Shape
+Group=HoverMeters
 X=(#PanelX# + #HoverX#)
 Y=(#PanelY# + #HoverY#)
 Shape=Rectangle 0,0,#HoverW#,#HoverH#,10 | Fill Color 255,255,255,(Round(28 * #HoverAlpha#)) | StrokeWidth 1 | Stroke Color 255,255,255,(Round(55 * #HoverAlpha#))
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[HoverSheen]
+Meter=Shape
+Group=HoverMeters
+X=(#PanelX# + #HoverX#)
+Y=(#PanelY# + #HoverY#)
+Shape=Rectangle 0,0,#HoverW#,#HoverH#,10 | Fill LinearGradient HoverSheenFill | StrokeWidth 1.25 | Stroke LinearGradient HoverSheenRim
+Shape2=Rectangle 1,1,(Max(0, #HoverW# - 2)),(Max(0, #HoverH# - 2)),9 | Fill Color 0,0,0,0 | StrokeWidth 1 | Stroke LinearGradient HoverSheenInner
+HoverSheenFill=135 | #SelFillRGB#,(Round(48 * #HoverAlpha#)) ; 0.0 | #FolderGlowRGB#,(Round(22 * #HoverAlpha#)) ; 0.55 | #SelFillRGB#,(Round(10 * #HoverAlpha#)) ; 1.0
+HoverSheenRim=135 | #FolderGlowRGB#,(Round(185 * #HoverAlpha#)) ; 0.0 | #SelBorderRGB#,(Round(135 * #HoverAlpha#)) ; 0.45 | #SelBorderRGB#,(Round(45 * #HoverAlpha#)) ; 1.0
+HoverSheenInner=135 | 255,255,255,(Round(75 * #HoverAlpha#)) ; 0.0 | 255,255,255,0 ; 0.65
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[HoverSpotlight]
+Meter=Shape
+Group=HoverMeters
+X=(#PanelX# + #HoverSpotX#)
+Y=(#PanelY# + #HoverSpotY#)
+Shape=Ellipse #HoverSpotR#,#HoverSpotR#,#HoverSpotR#,#HoverSpotR# | Fill RadialGradient HoverSpotGrad | StrokeWidth 0
+HoverSpotGrad=0,0,0,0,#HoverSpotR#,#HoverSpotR# | #FolderGlowRGB#,(Round(135 * #HoverAlpha#)) ; 0.0 | #SelBorderRGB#,(Round(88 * #HoverAlpha#)) ; 0.42 | #SelFillRGB#,(Round(24 * #HoverAlpha#)) ; 0.75 | #SelFillRGB#,0 ; 1.0
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[HoverLift]
+Meter=Shape
+Group=HoverMeters
+X=(#PanelX# + #HoverLiftX#)
+Y=(#PanelY# + #HoverLiftY#)
+Shape=Ellipse (#HoverLiftW# / 2),7,(#HoverLiftW# / 2),6 | Fill RadialGradient HoverLiftGrad | StrokeWidth 0
+HoverLiftGrad=0,0,0,0,(#HoverLiftW# / 2),6 | 0,0,0,(Round(155 * #HoverAlpha#)) ; 0.0 | 0,0,0,(Round(75 * #HoverAlpha#)) ; 0.55 | 0,0,0,0 ; 1.0
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[HoverBrackets]
+Meter=Shape
+Group=HoverMeters
+X=(#PanelX# + #HoverX#)
+Y=(#PanelY# + #HoverY#)
+Shape=Line 1.5,1.5,12.5,1.5 | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #FolderGlowRGB#,(Round(235 * #HoverAlpha#))
+Shape2=Line 1.5,1.5,1.5,12.5 | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #FolderGlowRGB#,(Round(235 * #HoverAlpha#))
+Shape3=Line (#HoverW# - 12.5),1.5,(#HoverW# - 1.5),1.5 | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #SelBorderRGB#,(Round(230 * #HoverAlpha#))
+Shape4=Line (#HoverW# - 1.5),1.5,(#HoverW# - 1.5),12.5 | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #SelBorderRGB#,(Round(230 * #HoverAlpha#))
+Shape5=Line 1.5,(#HoverH# - 1.5),12.5,(#HoverH# - 1.5) | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #SelBorderRGB#,(Round(220 * #HoverAlpha#))
+Shape6=Line 1.5,(#HoverH# - 12.5),1.5,(#HoverH# - 1.5) | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #SelBorderRGB#,(Round(220 * #HoverAlpha#))
+Shape7=Line (#HoverW# - 12.5),(#HoverH# - 1.5),(#HoverW# - 1.5),(#HoverH# - 1.5) | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #SelBorderRGB#,(Round(215 * #HoverAlpha#))
+Shape8=Line (#HoverW# - 1.5),(#HoverH# - 12.5),(#HoverW# - 1.5),(#HoverH# - 1.5) | StrokeWidth 1.8 | StrokeStartCap Round | StrokeEndCap Round | Stroke Color #SelBorderRGB#,(Round(215 * #HoverAlpha#))
 Hidden=1
 DynamicVariables=1
 UpdateDivider=-1
