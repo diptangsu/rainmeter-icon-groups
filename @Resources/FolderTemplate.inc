@@ -9,8 +9,21 @@ AnimAlpha=255
 AnimShiftX=0
 AnimShiftY=0
 PanelMatrix=1;0;0;1;0;0
+SelX=0
+SelY=0
 SelW=96
 SelH=84
+SelFrameX=0
+SelFrameY=0
+SelFrameS=52
+SelSpotX=0
+SelSpotY=0
+SelSpotR=38
+SelHaloCY=26
+SelHaloR=26
+SelPillW=88
+SelPillY=49
+SelPillH=22
 OrigX=0
 OrigY=0
 PanelX=18
@@ -189,13 +202,83 @@ Hidden=1
 DynamicVariables=1
 UpdateDivider=-1
 
+; Idle-only single-click selection meters (excluded from PanelContent so they skip animation ticks)
 [SelectionHighlight]
 Meter=Shape
-X=0
-Y=0
+Group=SelectionMeters
+X=(#PanelX# + #SelX#)
+Y=(#PanelY# + #SelY#)
 Shape=Rectangle 0,0,#SelW#,#SelH#,10 | Fill Color #SelFillRGB#,36 | StrokeWidth 1.2 | Stroke Color #SelBorderRGB#,165
 Hidden=1
 DynamicVariables=1
+UpdateDivider=-1
+
+[SelElevated]
+Meter=Shape
+Group=SelectionMeters
+X=(#PanelX# + #SelX# - 4)
+Y=(#PanelY# + #SelY# - 3)
+Shape=Rectangle 4,6,#SelW#,#SelH#,10 | Fill Color 0,0,0,78 | StrokeWidth 3 | Stroke Color 0,0,0,42
+Shape2=Rectangle 4,2,#SelW#,#SelH#,10 | Fill LinearGradient SelElevFill | StrokeWidth 1.3 | Stroke LinearGradient SelElevRim
+Shape3=Rectangle 5,3,(Max(0, #SelW# - 2)),(Max(0, #SelH# - 2)),9 | Fill Color 0,0,0,0 | StrokeWidth 1 | Stroke LinearGradient SelElevInner
+SelElevFill=135 | #SelFillRGB#,66 ; 0.0 | #FolderFillTopRGB#,130 ; 0.55 | #FolderFillBotRGB#,150 ; 1.0
+SelElevRim=135 | #FolderGlowRGB#,235 ; 0.0 | #SelBorderRGB#,175 ; 0.45 | #SelBorderRGB#,75 ; 1.0
+SelElevInner=135 | 255,255,255,115 ; 0.0 | 255,255,255,0 ; 0.55
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[SelIconFrame]
+Meter=Shape
+Group=SelectionMeters
+X=(#PanelX# + #SelFrameX# - 3)
+Y=(#PanelY# + #SelFrameY# - 3)
+Shape=Rectangle 2,2,(#SelFrameS# + 2),(#SelFrameS# + 2),13 | Fill Color 0,0,0,0 | StrokeWidth 2.4 | Stroke Color #SelBorderRGB#,58
+Shape2=Rectangle 3,3,#SelFrameS#,#SelFrameS#,12 | Fill LinearGradient SelFrameFill | StrokeWidth 1.4 | Stroke LinearGradient SelFrameRim
+Shape3=Rectangle 4,4,(Max(0, #SelFrameS# - 2)),(Max(0, #SelFrameS# - 2)),11 | Fill Color 0,0,0,0 | StrokeWidth 1 | Stroke LinearGradient SelFrameInner
+SelFrameFill=135 | #SelFillRGB#,58 ; 0.0 | #FolderFillRGB#,118 ; 1.0
+SelFrameRim=135 | #FolderGlowRGB#,235 ; 0.0 | #SelBorderRGB#,195 ; 0.5 | #SelBorderRGB#,110 ; 1.0
+SelFrameInner=135 | 255,255,255,105 ; 0.0 | 255,255,255,0 ; 0.65
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[SelFocusGlow]
+Meter=Shape
+Group=SelectionMeters
+X=(#PanelX# + #SelSpotX#)
+Y=(#PanelY# + #SelSpotY#)
+Shape=Ellipse #SelSpotR#,#SelSpotR#,#SelSpotR#,#SelSpotR# | Fill RadialGradient SelFocusGrad | StrokeWidth 0
+SelFocusGrad=0,0,0,0,#SelSpotR#,#SelSpotR# | #FolderGlowRGB#,155 ; 0.0 | #SelBorderRGB#,95 ; 0.45 | #SelFillRGB#,26 ; 0.78 | #SelFillRGB#,0 ; 1.0
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[SelDoubleNeon]
+Meter=Shape
+Group=SelectionMeters
+X=(#PanelX# + #SelX# - 4)
+Y=(#PanelY# + #SelY# - 4)
+Shape=Rectangle 1.5,1.5,(#SelW# + 5),(#SelH# + 5),13 | Fill Color 0,0,0,0 | StrokeWidth 3.2 | Stroke Color #SelBorderRGB#,45
+Shape2=Rectangle 2.5,2.5,(#SelW# + 3),(#SelH# + 3),12 | Fill Color 0,0,0,0 | StrokeWidth 1.6 | Stroke Color #SelBorderRGB#,120
+Shape3=Rectangle 4,4,#SelW#,#SelH#,10 | Fill Color #SelFillRGB#,30 | StrokeWidth 1.4 | Stroke LinearGradient SelNeonRim
+SelNeonRim=135 | #FolderGlowRGB#,250 ; 0.0 | #SelBorderRGB#,225 ; 0.5 | #FolderGlowRGB#,210 ; 1.0
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
+
+[SelFinderPill]
+Meter=Shape
+Group=SelectionMeters
+X=(#PanelX# + #SelX#)
+Y=(#PanelY# + #SelY#)
+Shape=Ellipse (#SelW# / 2),#SelHaloCY#,#SelHaloR#,#SelHaloR# | Fill RadialGradient SelFinderHalo | StrokeWidth 0
+Shape2=Rectangle ((#SelW# - #SelPillW#) / 2),#SelPillY#,#SelPillW#,#SelPillH#,8 | Fill LinearGradient SelFinderFill | StrokeWidth 1 | Stroke Color #FolderGlowRGB#,165
+SelFinderHalo=0,0,0,0,#SelHaloR#,#SelHaloR# | #FolderGlowRGB#,90 ; 0.0 | #SelBorderRGB#,35 ; 0.55 | #SelBorderRGB#,0 ; 1.0
+SelFinderFill=180 | #SelPillTopRGB#,242 ; 0.0 | #SelPillBotRGB#,248 ; 1.0
+Hidden=1
+DynamicVariables=1
+UpdateDivider=-1
 
 [PanelTitle]
 Meter=String
