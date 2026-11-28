@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("Initialize","LoadFolders","Manage","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","ResetLayout","SyncMonitors")]
+    [ValidateSet("Initialize","LoadFolders","Manage","ToggleFolders","ShowFolders","HideFolders","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","ResetLayout","SyncMonitors")]
     [string]$Action = "Initialize",
     [string]$FolderId = "",
     [int]$FromIndex = -1,
@@ -7,7 +7,8 @@ param(
     [ValidateSet("ExpandCollapse","ElasticBounce","SubtlePop","Settle","VerticalBounce","Snap","Slide","Fade","None")]
     [string]$AnimStyle = "ExpandCollapse",
     [ValidateSet("Squircle","StackedDeck")]
-    [string]$FolderStyle = "Squircle"
+    [string]$FolderStyle = "Squircle",
+    [string]$LauncherConfig = ""
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -176,6 +177,13 @@ $DataFile = Join-Path $Resource "Data.json"
 $IconDir = Join-Path $Root "Icons"
 if (!(Test-Path $IconDir)) {
     New-Item -ItemType Directory -Path $IconDir -Force | Out-Null
+}
+$DefaultAppIcon = Join-Path $IconDir "app_default.png"
+if (!(Test-Path $DefaultAppIcon)) {
+    try {
+        $defBmp = [Drawing.SystemIcons]::Application.ToBitmap()
+        try { $defBmp.Save($DefaultAppIcon, [Drawing.Imaging.ImageFormat]::Png) } finally { $defBmp.Dispose() }
+    } catch {}
 }
 $FolderRoot = Join-Path $Root "Folders"
 $FolderTemplate = Join-Path $Resource "FolderTemplate.inc"
@@ -1103,6 +1111,9 @@ function Show-FolderManager([ref]$Data) {
     $script:selectedFolderId = $null
     $script:suppressListEvent = $false
     $script:dragHoverFolderIdx = -1
+    $script:searchQuery = ""
+    $script:suppressSearchEvent = $false
+    $script:searchMatchCounts = @{}
 
     # --- FONTS (Disposed cleanly on exit) ---
     $fontBase      = New-Object Drawing.Font("Segoe UI", 9.5)
@@ -1274,6 +1285,7 @@ function Show-FolderManager([ref]$Data) {
     $form.AutoScaleMode = "Dpi"
     $form.StartPosition = "CenterScreen"
     $form.TopMost = $false
+    $form.KeyPreview = $true
     $form.Font = $fontBase
 
     $uiToolTip = New-Object Windows.Forms.ToolTip
@@ -1289,7 +1301,7 @@ function Show-FolderManager([ref]$Data) {
 
     $sidebarTop = New-Object Windows.Forms.Panel
     $sidebarTop.Dock = "Top"
-    $sidebarTop.Height = 202
+    $sidebarTop.Height = 240
 
     $brandLabel = New-Object Windows.Forms.Label
     $brandLabel.Text = "Icon Folders"
@@ -1305,9 +1317,22 @@ function Show-FolderManager([ref]$Data) {
     $themeToggleBtn.Font = $fontCaption
     $uiToolTip.SetToolTip($themeToggleBtn, "Switch between Dark and Light mode")
 
+    $searchInput = New-InputWrap 0 38 178 30
+    $searchWrap = $searchInput.Wrap
+    $searchBox = $searchInput.Box
+
+    $searchClearBtn = New-Object ModernButton
+    $searchClearBtn.Text = "x"
+    $searchClearBtn.Location = New-Object Drawing.Point(184, 38)
+    $searchClearBtn.Size = New-Object Drawing.Size(30, 30)
+    $searchClearBtn.CornerRadius = 6
+    $searchClearBtn.Font = $fontBtn
+    $searchClearBtn.Enabled = $false
+    $uiToolTip.SetToolTip($searchClearBtn, "Clear search (Esc)")
+
     $navOverviewBtn = New-Object ModernButton
     $navOverviewBtn.Text = "All Folders"
-    $navOverviewBtn.Location = New-Object Drawing.Point(0, 40)
+    $navOverviewBtn.Location = New-Object Drawing.Point(0, 78)
     $navOverviewBtn.Size = New-Object Drawing.Size(214, 34)
     $navOverviewBtn.CornerRadius = 7
     $navOverviewBtn.Font = $fontNav
@@ -1317,7 +1342,7 @@ function Show-FolderManager([ref]$Data) {
 
     $navAppearanceBtn = New-Object ModernButton
     $navAppearanceBtn.Text = "Global Appearance"
-    $navAppearanceBtn.Location = New-Object Drawing.Point(0, 78)
+    $navAppearanceBtn.Location = New-Object Drawing.Point(0, 116)
     $navAppearanceBtn.Size = New-Object Drawing.Size(214, 34)
     $navAppearanceBtn.CornerRadius = 7
     $navAppearanceBtn.Font = $fontNav
@@ -1326,29 +1351,29 @@ function Show-FolderManager([ref]$Data) {
     $navAppearanceBtn.TextPaddingLeft = 14
 
     $sideDivider = New-Object Windows.Forms.Panel
-    $sideDivider.Location = New-Object Drawing.Point(2, 124)
+    $sideDivider.Location = New-Object Drawing.Point(2, 162)
     $sideDivider.Size = New-Object Drawing.Size(210, 1)
 
     $sidebarTitle = New-Object Windows.Forms.Label
     $sidebarTitle.Text = "FOLDERS"
-    $sidebarTitle.Location = New-Object Drawing.Point(4, 134)
+    $sidebarTitle.Location = New-Object Drawing.Point(4, 172)
     $sidebarTitle.Size = New-Object Drawing.Size(130, 16)
     $sidebarTitle.Font = $fontSmallBold
 
     $folderCountLabel = New-Object Windows.Forms.Label
     $folderCountLabel.Text = "0"
-    $folderCountLabel.Location = New-Object Drawing.Point(150, 134)
+    $folderCountLabel.Location = New-Object Drawing.Point(150, 172)
     $folderCountLabel.Size = New-Object Drawing.Size(60, 16)
     $folderCountLabel.Font = $fontSmallBold
     $folderCountLabel.TextAlign = "MiddleRight"
 
-    $newFolderInput = New-InputWrap 0 158 172 30
+    $newFolderInput = New-InputWrap 0 196 172 30
     $newFolderWrap = $newFolderInput.Wrap
     $newFolderName = $newFolderInput.Box
 
     $newFolderButton = New-Object ModernButton
     $newFolderButton.Text = "+"
-    $newFolderButton.Location = New-Object Drawing.Point(178, 158)
+    $newFolderButton.Location = New-Object Drawing.Point(178, 196)
     $newFolderButton.Size = New-Object Drawing.Size(36, 30)
     $newFolderButton.CornerRadius = 6
     $newFolderButton.Font = $fontPlus
@@ -1356,6 +1381,7 @@ function Show-FolderManager([ref]$Data) {
 
     $sidebarTop.Controls.AddRange(@(
         $brandLabel, $themeToggleBtn,
+        $searchWrap, $searchClearBtn,
         $navOverviewBtn, $navAppearanceBtn,
         $sideDivider, $sidebarTitle, $folderCountLabel,
         $newFolderWrap, $newFolderButton
@@ -1445,6 +1471,20 @@ function Show-FolderManager([ref]$Data) {
             $g.DrawEllipse($dp, ($e.Bounds.X + 13), $dotY, 10, 10)
         } finally { $db.Dispose(); $dp.Dispose() }
 
+        $isSearchDraw = ![string]::IsNullOrWhiteSpace($script:searchQuery)
+        $badgeVal = $itemCount
+        $badgeBgCol = $t.BadgeBg
+        $badgeFgCol = $t.TextMuted
+        if ($isSearchDraw -and $e.Index -lt $foldersArr.Count -and $foldersArr[$e.Index]) {
+            $fidKey = [string]$foldersArr[$e.Index].id
+            $mCnt = if ($script:searchMatchCounts.ContainsKey($fidKey)) { [int]$script:searchMatchCounts[$fidKey] } else { 0 }
+            $badgeVal = $mCnt
+            if ($mCnt -gt 0) {
+                $badgeBgCol = $t.AccentSoft
+                $badgeFgCol = $t.AccentSoftText
+            }
+        }
+
         $badgeW = 26
         $badgeH = 18
         $badgeX = $e.Bounds.Right - $badgeW - 8
@@ -1452,11 +1492,11 @@ function Show-FolderManager([ref]$Data) {
         $badgeRectF = New-Object Drawing.RectangleF($badgeX, $badgeY, $badgeW, $badgeH)
         $badgeRect = New-Object Drawing.Rectangle($badgeX, $badgeY, $badgeW, $badgeH)
         $bp = [ModernWin32]::CreateRoundRect($badgeRectF, 9)
-        $bb = New-Object Drawing.SolidBrush($t.BadgeBg)
+        $bb = New-Object Drawing.SolidBrush($badgeBgCol)
         try {
             $g.FillPath($bb, $bp)
         } finally { $bb.Dispose(); $bp.Dispose() }
-        [Windows.Forms.TextRenderer]::DrawText($g, [string]$itemCount, $fontBadge, $badgeRect, $t.TextMuted, $folderBadgeFlags)
+        [Windows.Forms.TextRenderer]::DrawText($g, [string]$badgeVal, $fontBadge, $badgeRect, $badgeFgCol, $folderBadgeFlags)
 
         $textRect = New-Object Drawing.Rectangle(($e.Bounds.X + 30), $e.Bounds.Y, [Math]::Max(1, $badgeX - ($e.Bounds.X + 34)), $e.Bounds.Height)
         [Windows.Forms.TextRenderer]::DrawText($g, [string]$folderList.Items[$e.Index], $rowFont, $textRect, $fg, $folderTextFlags)
@@ -1481,8 +1521,8 @@ function Show-FolderManager([ref]$Data) {
     $statusLabel.Dock = "Fill"
     $statusLabel.Font = $fontCaption
     $statusLabel.TextAlign = "BottomLeft"
-    $statusLabel.Text = "Ready. Select a folder on the left or open Global Appearance."
     $statusLabel.UseMnemonic = $false
+    $statusLabel.Text = "Ready. Select a folder, search shortcuts (Ctrl+F), or open Global Appearance."
     $statusBar.Controls.Add($statusLabel)
 
     $contentHost = New-Object Windows.Forms.Panel
@@ -1511,6 +1551,7 @@ function Show-FolderManager([ref]$Data) {
     $breadcrumb.Size = New-Object Drawing.Size(360, 30)
     $breadcrumb.Font = $fontTitle
     $breadcrumb.TextAlign = "MiddleLeft"
+    $breadcrumb.UseMnemonic = $false
     $breadcrumb.Text = "All Folders"
 
     $addShortcutButton = New-Object ModernButton
@@ -1664,6 +1705,7 @@ function Show-FolderManager([ref]$Data) {
     $gridHintLabel.Dock = "Fill"
     $gridHintLabel.Font = $fontCaption
     $gridHintLabel.TextAlign = "MiddleLeft"
+    $gridHintLabel.UseMnemonic = $false
     $gridHintLabel.Text = "Double-click a folder to open it, or click once to customize its tint and icon."
 
     $shortcutActionsPanel = New-Object Windows.Forms.Panel
@@ -1673,36 +1715,44 @@ function Show-FolderManager([ref]$Data) {
     $shortcutLbl = New-Object Windows.Forms.Label
     $shortcutLbl.Text = "Shortcut"
     $shortcutLbl.Location = New-Object Drawing.Point(0, 7)
-    $shortcutLbl.Size = New-Object Drawing.Size(56, 20)
+    $shortcutLbl.Size = New-Object Drawing.Size(52, 20)
     $shortcutLbl.Font = $fontCaption
 
-    $shortcutRenameInput = New-InputWrap 60 2 204 28
+    $shortcutRenameInput = New-InputWrap 54 2 176 28
     $shortcutRenameWrap = $shortcutRenameInput.Wrap
     $shortcutRenameBox = $shortcutRenameInput.Box
 
     $shortcutRenameBtn = New-Object ModernButton
     $shortcutRenameBtn.Text = "Save"
-    $shortcutRenameBtn.Location = New-Object Drawing.Point(270, 2)
-    $shortcutRenameBtn.Size = New-Object Drawing.Size(58, 28)
+    $shortcutRenameBtn.Location = New-Object Drawing.Point(236, 2)
+    $shortcutRenameBtn.Size = New-Object Drawing.Size(52, 28)
     $shortcutRenameBtn.CornerRadius = 6
     $shortcutRenameBtn.Font = $fontBtn
 
     $customIconButton = New-Object ModernButton
     $customIconButton.Text = "Change Icon"
-    $customIconButton.Location = New-Object Drawing.Point(336, 2)
-    $customIconButton.Size = New-Object Drawing.Size(98, 28)
+    $customIconButton.Location = New-Object Drawing.Point(294, 2)
+    $customIconButton.Size = New-Object Drawing.Size(92, 28)
     $customIconButton.CornerRadius = 6
     $customIconButton.Font = $fontBtn
 
     $removeButton = New-Object ModernButton
     $removeButton.Text = "Remove"
-    $removeButton.Location = New-Object Drawing.Point(440, 2)
-    $removeButton.Size = New-Object Drawing.Size(76, 28)
+    $removeButton.Location = New-Object Drawing.Point(392, 2)
+    $removeButton.Size = New-Object Drawing.Size(70, 28)
     $removeButton.CornerRadius = 6
     $removeButton.Font = $fontBtn
 
+    $jumpToFolderBtn = New-Object ModernButton
+    $jumpToFolderBtn.Text = "Open Folder"
+    $jumpToFolderBtn.Location = New-Object Drawing.Point(468, 2)
+    $jumpToFolderBtn.Size = New-Object Drawing.Size(94, 28)
+    $jumpToFolderBtn.CornerRadius = 6
+    $jumpToFolderBtn.Font = $fontBtn
+    $jumpToFolderBtn.Visible = $false
+
     $shortcutActionsPanel.Controls.AddRange(@(
-        $shortcutLbl, $shortcutRenameWrap, $shortcutRenameBtn, $customIconButton, $removeButton
+        $shortcutLbl, $shortcutRenameWrap, $shortcutRenameBtn, $customIconButton, $removeButton, $jumpToFolderBtn
     ))
 
     $shortcutBar.Controls.Add($shortcutActionsPanel)
@@ -1727,6 +1777,7 @@ function Show-FolderManager([ref]$Data) {
     $grid.BorderStyle = "None"
     $grid.MultiSelect = $false
     $grid.AllowDrop = $true
+    $grid.ShowItemToolTips = $true
     $grid.Font = $fontBase
     $gridPadWrap.Controls.Add($grid)
 
@@ -1797,10 +1848,10 @@ function Show-FolderManager([ref]$Data) {
 
     $animCardTitle = New-Object Windows.Forms.Label
     $animCardTitle.Text = "Open & Close Animation"
-    $animCardTitle.UseMnemonic = $false
     $animCardTitle.Location = New-Object Drawing.Point(16, 13)
     $animCardTitle.Size = New-Object Drawing.Size(260, 20)
     $animCardTitle.Font = $fontSection
+    $animCardTitle.UseMnemonic = $false
 
     $animDefs = @(
         @{ Id = "ExpandCollapse"; Sub = "Smooth corner zoom" },
@@ -2069,6 +2120,14 @@ function Show-FolderManager([ref]$Data) {
         Style-Btn $navAppearanceBtn $t "Nav" $t.Sidebar
         Style-Btn $newFolderButton $t "Primary" $t.Sidebar
 
+        $searchWrap.OuterBackColor = $t.Sidebar
+        $searchWrap.CardBackColor = $t.InputBg
+        $searchWrap.BorderColor = $t.InputBorder
+        $searchWrap.BackColor = $t.InputBg
+        $searchBox.BackColor = $t.InputBg
+        $searchBox.ForeColor = $t.TextPrimary
+        Style-Btn $searchClearBtn $t "Secondary" $t.Sidebar
+
         $newFolderWrap.OuterBackColor = $t.Sidebar
         $newFolderWrap.CardBackColor = $t.InputBg
         $newFolderWrap.BorderColor = $t.InputBorder
@@ -2136,6 +2195,7 @@ function Show-FolderManager([ref]$Data) {
         Style-Btn $shortcutRenameBtn $t "Secondary" $t.Card
         Style-Btn $customIconButton $t "Secondary" $t.Card
         Style-Btn $removeButton $t "Danger" $t.Card
+        Style-Btn $jumpToFolderBtn $t "Secondary" $t.Card
 
         # Appearance Page
         $appHeaderTitle.BackColor = $t.Canvas; $appHeaderTitle.ForeColor = $t.TextPrimary
@@ -2182,6 +2242,7 @@ function Show-FolderManager([ref]$Data) {
         $statusLabel.ForeColor = $t.TextMuted
 
         Update-FolderCard
+        $searchWrap.Invalidate()
         $newFolderWrap.Invalidate()
         $shortcutRenameWrap.Invalidate()
         $sidebar.Invalidate()
@@ -2215,7 +2276,51 @@ function Show-FolderManager([ref]$Data) {
         Refresh-Skin $Data.Value -TargetFolders @($targets) -RemovedFolders @($sync.Removed)
     }
 
+    function script:Clear-Search([bool]$RefreshAfter = $false) {
+        if ([string]::IsNullOrEmpty($script:searchQuery) -and [string]::IsNullOrEmpty($searchBox.Text)) {
+            $script:searchMatchCounts = @{}
+            $searchClearBtn.Enabled = $false
+            return
+        }
+        $script:suppressSearchEvent = $true
+        $searchBox.Text = ""
+        $script:searchQuery = ""
+        $script:searchMatchCounts = @{}
+        $searchClearBtn.Enabled = $false
+        $script:suppressSearchEvent = $false
+        if ($RefreshAfter) { Refresh-UI }
+    }
+
+    function script:Get-SelectedShortcutContext {
+        if ($grid.SelectedItems.Count -eq 0) { return $null }
+        $tag = $grid.SelectedItems[0].Tag
+        if ($null -ne $tag -and $tag.PSObject.Properties['IsSearchResult'] -and [bool]$tag.IsSearchResult) {
+            $f = @($Data.Value.folders | Where-Object { [string]$_.id -eq [string]$tag.FolderId })[0]
+            if (!$f) { return $null }
+            $a = @($f.shortcuts | Where-Object { [string]$_.id -eq [string]$tag.AppId })[0]
+            if (!$a) { return $null }
+            return @{ Folder = $f; App = $a; IsSearchResult = $true }
+        }
+        if (![string]::IsNullOrEmpty($script:selectedFolderId)) {
+            $f = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
+            if (!$f) { return $null }
+            $a = @($f.shortcuts | Where-Object { [string]$_.id -eq [string]$tag })[0]
+            if (!$a) { return $null }
+            return @{ Folder = $f; App = $a; IsSearchResult = $false }
+        }
+        return $null
+    }
+
     function script:Get-TargetFolder {
+        if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
+            if ($grid.SelectedItems.Count -gt 0) {
+                $tag = $grid.SelectedItems[0].Tag
+                if ($null -ne $tag -and $tag.PSObject.Properties['FolderId']) {
+                    return @($Data.Value.folders | Where-Object { [string]$_.id -eq [string]$tag.FolderId })[0]
+                }
+            }
+            return $null
+        }
         $targetId = $script:selectedFolderId
         if ([string]::IsNullOrEmpty($targetId) -and $grid.SelectedItems.Count -gt 0) {
             $tag = $grid.SelectedItems[0].Tag
@@ -2230,11 +2335,13 @@ function Show-FolderManager([ref]$Data) {
     }
 
     function script:Update-FolderCard {
+        $isSearching = ![string]::IsNullOrWhiteSpace($script:searchQuery)
         $target = Get-TargetFolder
         $hasTarget = ($null -ne $target)
-        $isInsideFolder = ![string]::IsNullOrEmpty($script:selectedFolderId)
+        $isInsideFolder = (!$isSearching -and ![string]::IsNullOrEmpty($script:selectedFolderId))
 
-        $backButton.Visible = $isInsideFolder
+        $backButton.Text = if ($isSearching) { "< Clear" } else { "< Back" }
+        $backButton.Visible = ($isInsideFolder -or $isSearching)
         $addShortcutButton.Visible = $isInsideFolder
         $deleteFolderButton.Enabled = $hasTarget
         Layout-FolderHeader
@@ -2295,9 +2402,26 @@ function Show-FolderManager([ref]$Data) {
             }
         }
 
-        if ($isInsideFolder) {
+        if ($isSearching) {
+            $selCtx = Get-SelectedShortcutContext
+            $hasAppSel = ($null -ne $selCtx -and $null -ne $selCtx.App)
+            $shortcutActionsPanel.Visible = $hasAppSel
+            $jumpToFolderBtn.Visible = $hasAppSel
+            $gridHintLabel.Visible = !$hasAppSel
+            if ($hasAppSel) {
+                $shortcutRenameBox.Text = [string]$selCtx.App.name
+                $statusLabel.Text = "In '$($selCtx.Folder.name)' - double-click to launch, click 'Open Folder', or drag to a sidebar folder to move."
+            } else {
+                if ($grid.Items.Count -eq 0) {
+                    $gridHintLabel.Text = "No shortcuts matched '$($script:searchQuery)'."
+                } else {
+                    $gridHintLabel.Text = "Showing $($grid.Items.Count) match(es) across all folders. Select to edit, double-click to launch, or drag to a sidebar folder."
+                }
+            }
+        } elseif ($isInsideFolder) {
             $hasAppSel = ($grid.SelectedItems.Count -gt 0)
             $shortcutActionsPanel.Visible = $hasAppSel
+            $jumpToFolderBtn.Visible = $false
             $gridHintLabel.Visible = !$hasAppSel
             if ($hasAppSel) {
                 $shortcutRenameBox.Text = $grid.SelectedItems[0].Text
@@ -2306,6 +2430,7 @@ function Show-FolderManager([ref]$Data) {
             }
         } else {
             $shortcutActionsPanel.Visible = $false
+            $jumpToFolderBtn.Visible = $false
             $gridHintLabel.Visible = $true
             $gridHintLabel.Text = "Double-click a folder to manage its shortcuts, or click once to customize its tint and icon."
         }
@@ -2407,17 +2532,20 @@ function Show-FolderManager([ref]$Data) {
 
     function script:Refresh-UI {
         $script:suppressListEvent = $true
+        $isSearching = ![string]::IsNullOrWhiteSpace($script:searchQuery)
         $foldersArr = @($Data.Value.folders)
         $folderCountLabel.Text = "$($foldersArr.Count)"
+        $script:searchMatchCounts = @{}
 
         $folderList.BeginUpdate()
         $folderList.Items.Clear()
         $selIdx = -1
         for ($i = 0; $i -lt $foldersArr.Count; $i++) {
             [void]$folderList.Items.Add([string]$foldersArr[$i].name)
-            if ([string]$foldersArr[$i].id -eq $script:selectedFolderId) { $selIdx = $i }
+            if (!$isSearching -and [string]$foldersArr[$i].id -eq $script:selectedFolderId) { $selIdx = $i }
         }
         if ($selIdx -ge 0) { $folderList.SelectedIndex = $selIdx }
+        else { $folderList.ClearSelected() }
         $folderList.EndUpdate()
 
         $grid.BeginUpdate()
@@ -2438,7 +2566,56 @@ function Show-FolderManager([ref]$Data) {
             }
         }
 
-        if ([string]::IsNullOrEmpty($script:selectedFolderId)) {
+        if ($isSearching) {
+            $q = $script:searchQuery
+            $matchCount = 0
+            foreach ($f in $foldersArr) {
+                $fid = [string]$f.id
+                $fname = [string]$f.name
+                $fHits = 0
+                foreach ($s in @($f.shortcuts)) {
+                    $sname = [string]$s.name
+                    $spath = [string]$s.path
+                    $sfile = if (![string]::IsNullOrEmpty($spath)) { [IO.Path]::GetFileName($spath) } else { "" }
+                    $isMatch = (
+                        ($sname.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                        ($fname.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                        ($sfile.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                    )
+                    if ($isMatch) {
+                        $fHits++
+                        $matchCount++
+                        $iconName = [string]$s.icon
+                        $iconPath = Join-Path $IconDir $iconName
+                        if (!$iconName -or !(Test-Path $iconPath)) { $iconPath = Join-Path $IconDir "app_default.png" }
+                        $imgKey = "app_" + [string]$s.id
+                        if ((Test-Path $iconPath) -and !$grid.LargeImageList.Images.ContainsKey($imgKey)) {
+                            try {
+                                $sImg = Load-UnlockedImage $iconPath
+                                try {
+                                    $grid.LargeImageList.Images.Add($imgKey, $sImg)
+                                } finally {
+                                    $sImg.Dispose()
+                                }
+                            } catch {}
+                        }
+                        $item = New-Object Windows.Forms.ListViewItem("$sname ($fname)")
+                        $item.ToolTipText = "Folder: $fname`r`nPath: $spath"
+                        $item.Tag = [pscustomobject]@{
+                            IsSearchResult = $true
+                            FolderId       = $fid
+                            AppId          = [string]$s.id
+                            AppName        = $sname
+                            FolderName     = $fname
+                        }
+                        $item.ImageKey = $imgKey
+                        [void]$grid.Items.Add($item)
+                    }
+                }
+                $script:searchMatchCounts[$fid] = $fHits
+            }
+            $breadcrumb.Text = "Search: `"$q`"  ($matchCount)"
+        } elseif ([string]::IsNullOrEmpty($script:selectedFolderId)) {
             $breadcrumb.Text = "All Folders  ($($foldersArr.Count))"
             foreach ($f in $foldersArr) {
                 $imgKey = "folder"
@@ -2456,6 +2633,7 @@ function Show-FolderManager([ref]$Data) {
                     }
                 }
                 $item = New-Object Windows.Forms.ListViewItem([string]$f.name)
+                $item.ToolTipText = "$(@($f.shortcuts).Count) shortcut(s)"
                 $item.Tag = [string]$f.id
                 $item.ImageKey = $imgKey
                 [void]$grid.Items.Add($item)
@@ -2487,6 +2665,7 @@ function Show-FolderManager([ref]$Data) {
                     } catch {}
                 }
                 $item = New-Object Windows.Forms.ListViewItem([string]$s.name)
+                $item.ToolTipText = [string]$s.path
                 $item.Tag = [string]$s.id
                 $item.ImageKey = $imgKey
                 [void]$grid.Items.Add($item)
@@ -2494,7 +2673,7 @@ function Show-FolderManager([ref]$Data) {
         }
         $grid.EndUpdate()
 
-        $navOverviewBtn.IsActive = ($script:activePage -eq "Folders" -and [string]::IsNullOrEmpty($script:selectedFolderId))
+        $navOverviewBtn.IsActive = ($script:activePage -eq "Folders" -and !$isSearching -and [string]::IsNullOrEmpty($script:selectedFolderId))
         $navAppearanceBtn.IsActive = ($script:activePage -eq "Appearance")
 
         Sync-AppearanceSelections
@@ -2517,7 +2696,43 @@ function Show-FolderManager([ref]$Data) {
         $statusLabel.Text = "Switched settings dashboard to $modeText mode."
     })
 
+    $searchBox.Add_TextChanged({
+        if ($script:suppressSearchEvent) { return }
+        $script:searchQuery = $searchBox.Text.Trim()
+        $searchClearBtn.Enabled = ![string]::IsNullOrEmpty($script:searchQuery)
+        if (![string]::IsNullOrEmpty($script:searchQuery) -and $script:activePage -ne "Folders") {
+            Switch-Page "Folders"
+        }
+        Refresh-UI
+    })
+
+    $searchBox.Add_KeyDown({
+        if ($_.KeyCode -eq "Escape") {
+            Clear-Search $true
+            $_.SuppressKeyPress = $true
+        }
+    })
+
+    $searchClearBtn.Add_Click({
+        Clear-Search $true
+        $searchBox.Focus()
+    })
+
+    $form.Add_KeyDown({
+        if ($_.Control -and $_.KeyCode -eq "F") {
+            $searchBox.Focus()
+            $searchBox.SelectAll()
+            $_.SuppressKeyPress = $true
+        } elseif ($_.KeyCode -eq "Escape" -and ![string]::IsNullOrWhiteSpace($script:searchQuery)) {
+            if (!$renameBox.Focused -and !$shortcutRenameBox.Focused -and !$newFolderName.Focused) {
+                Clear-Search $true
+                $_.SuppressKeyPress = $true
+            }
+        }
+    })
+
     $navOverviewBtn.Add_Click({
+        Clear-Search $false
         $script:selectedFolderId = $null
         $folderList.ClearSelected()
         Switch-Page "Folders"
@@ -2525,10 +2740,15 @@ function Show-FolderManager([ref]$Data) {
     })
 
     $navAppearanceBtn.Add_Click({
+        Clear-Search $false
         Switch-Page "Appearance"
     })
 
     $backButton.Add_Click({
+        if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
+            Clear-Search $true
+            return
+        }
         $script:selectedFolderId = $null
         $folderList.ClearSelected()
         Switch-Page "Folders"
@@ -2538,15 +2758,19 @@ function Show-FolderManager([ref]$Data) {
     $folderList.Add_SelectedIndexChanged({
         if ($script:suppressListEvent -or $folderList.SelectedIndex -lt 0) { return }
         $foldersArr = @($Data.Value.folders)
-        $script:selectedFolderId = [string]$foldersArr[$folderList.SelectedIndex].id
-        Switch-Page "Folders"
-        Refresh-UI
+        if ($folderList.SelectedIndex -lt $foldersArr.Count) {
+            Clear-Search $false
+            $script:selectedFolderId = [string]$foldersArr[$folderList.SelectedIndex].id
+            Switch-Page "Folders"
+            Refresh-UI
+        }
     })
 
     $folderList.Add_Click({
-        if ($script:activePage -ne "Folders" -and $folderList.SelectedIndex -ge 0) {
+        if (($script:activePage -ne "Folders" -or ![string]::IsNullOrWhiteSpace($script:searchQuery)) -and $folderList.SelectedIndex -ge 0) {
             $foldersArr = @($Data.Value.folders)
             if ($folderList.SelectedIndex -lt $foldersArr.Count) {
+                Clear-Search $false
                 $script:selectedFolderId = [string]$foldersArr[$folderList.SelectedIndex].id
                 Switch-Page "Folders"
                 Refresh-UI
@@ -2560,7 +2784,12 @@ function Show-FolderManager([ref]$Data) {
 
     $grid.Add_DoubleClick({
         if ($grid.SelectedItems.Count -eq 0) { return }
-        if ([string]::IsNullOrEmpty($script:selectedFolderId)) {
+        if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
+            $selCtx = Get-SelectedShortcutContext
+            if ($selCtx -and $selCtx.App -and (Test-Path ([string]$selCtx.App.path))) {
+                Start-Process ([string]$selCtx.App.path)
+            }
+        } elseif ([string]::IsNullOrEmpty($script:selectedFolderId)) {
             $script:selectedFolderId = [string]$grid.SelectedItems[0].Tag
             Switch-Page "Folders"
             Refresh-UI
@@ -2569,6 +2798,28 @@ function Show-FolderManager([ref]$Data) {
             $shortcut = @($folder.shortcuts | Where-Object { [string]$_.id -eq [string]$grid.SelectedItems[0].Tag })[0]
             if ($shortcut -and (Test-Path ([string]$shortcut.path))) { Start-Process ([string]$shortcut.path) }
         }
+    })
+
+    $jumpToFolderBtn.Add_Click({
+        $selCtx = Get-SelectedShortcutContext
+        if (!$selCtx -or !$selCtx.Folder -or !$selCtx.App) { return }
+        $targetFolderId = [string]$selCtx.Folder.id
+        $targetAppId = [string]$selCtx.App.id
+        $targetFolderName = [string]$selCtx.Folder.name
+        Clear-Search $false
+        $script:selectedFolderId = $targetFolderId
+        Switch-Page "Folders"
+        Refresh-UI
+        foreach ($lvItem in $grid.Items) {
+            if ([string]$lvItem.Tag -eq $targetAppId) {
+                $lvItem.Selected = $true
+                $lvItem.Focused = $true
+                $lvItem.EnsureVisible()
+                break
+            }
+        }
+        $grid.Focus()
+        $statusLabel.Text = "Opened folder '$targetFolderName'."
     })
 
     # =========================================================================
@@ -2584,6 +2835,7 @@ function Show-FolderManager([ref]$Data) {
         $newObj = [pscustomobject]@{ id = $newId; name = $name; shortcuts = @(); icon = ""; accentColor = "" }
         $Data.Value.folders = @($Data.Value.folders) + @($newObj)
         $newFolderName.Text = ""
+        Clear-Search $false
         $script:selectedFolderId = $newId
         Switch-Page "Folders"
         Commit-ManagerChanges
@@ -2641,13 +2893,10 @@ function Show-FolderManager([ref]$Data) {
 
     $shortcutRenameBtn.Add_Click({
         $newName = $shortcutRenameBox.Text.Trim()
-        if (!$newName -or [string]::IsNullOrEmpty($script:selectedFolderId) -or $grid.SelectedItems.Count -eq 0) { return }
-        $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
-        if (!$folder) { return }
-        $appId = [string]$grid.SelectedItems[0].Tag
-        $app = @($folder.shortcuts | Where-Object { [string]$_.id -eq $appId })[0]
-        if ($app -and [string]$app.name -ne $newName) {
-            $app.name = $newName
+        $selCtx = Get-SelectedShortcutContext
+        if (!$newName -or !$selCtx -or !$selCtx.App) { return }
+        if ([string]$selCtx.App.name -ne $newName) {
+            $selCtx.App.name = $newName
             Commit-ManagerChanges
             Refresh-UI
             $statusLabel.Text = "Renamed shortcut to '$newName'."
@@ -2729,11 +2978,9 @@ function Show-FolderManager([ref]$Data) {
     })
 
     $customIconButton.Add_Click({
-        if ([string]::IsNullOrEmpty($script:selectedFolderId) -or $grid.SelectedItems.Count -eq 0) { return }
-        $appId = [string]$grid.SelectedItems[0].Tag
-        $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
-        $app = @($folder.shortcuts | Where-Object { [string]$_.id -eq $appId })[0]
-        if (!$app) { return }
+        $selCtx = Get-SelectedShortcutContext
+        if (!$selCtx -or !$selCtx.App) { return }
+        $app = $selCtx.App
         $dlg = New-Object Windows.Forms.OpenFileDialog
         try {
             $dlg.Title = "Choose Custom Icon"
@@ -2752,13 +2999,13 @@ function Show-FolderManager([ref]$Data) {
     })
 
     $removeButton.Add_Click({
-        if ([string]::IsNullOrEmpty($script:selectedFolderId) -or $grid.SelectedItems.Count -eq 0) { return }
-        $appId = [string]$grid.SelectedItems[0].Tag
-        $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
-        $folder.shortcuts = @($folder.shortcuts | Where-Object { [string]$_.id -ne $appId })
+        $selCtx = Get-SelectedShortcutContext
+        if (!$selCtx -or !$selCtx.Folder -or !$selCtx.App) { return }
+        $appId = [string]$selCtx.App.id
+        $selCtx.Folder.shortcuts = @($selCtx.Folder.shortcuts | Where-Object { [string]$_.id -ne $appId })
         Commit-ManagerChanges
         Refresh-UI
-        $statusLabel.Text = "Removed shortcut."
+        $statusLabel.Text = "Removed shortcut '$($selCtx.App.name)' from '$($selCtx.Folder.name)'."
     })
 
     $deleteFolderButton.Add_Click({
@@ -3031,7 +3278,7 @@ function Show-FolderManager([ref]$Data) {
 
     $grid.Add_ItemDrag({
         param($sender, $e)
-        if (![string]::IsNullOrEmpty($script:selectedFolderId)) {
+        if (![string]::IsNullOrEmpty($script:selectedFolderId) -or ![string]::IsNullOrWhiteSpace($script:searchQuery)) {
             try {
                 [void]$grid.DoDragDrop($e.Item, [Windows.Forms.DragDropEffects]::Move)
             } finally {
@@ -3071,9 +3318,14 @@ function Show-FolderManager([ref]$Data) {
         $newHoverIdx = -1
 
         if ($e.Data.GetDataPresent([Windows.Forms.ListViewItem])) {
-            if ($index -ge 0 -and $index -lt $foldersArr.Count -and ![string]::IsNullOrEmpty($script:selectedFolderId)) {
+            $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
+            $srcFolderId = $script:selectedFolderId
+            if ($null -ne $draggedItem -and $null -ne $draggedItem.Tag -and $draggedItem.Tag.PSObject.Properties['IsSearchResult'] -and [bool]$draggedItem.Tag.IsSearchResult) {
+                $srcFolderId = [string]$draggedItem.Tag.FolderId
+            }
+            if ($index -ge 0 -and $index -lt $foldersArr.Count -and ![string]::IsNullOrEmpty($srcFolderId)) {
                 $targetFolder = $foldersArr[$index]
-                if ($targetFolder -and [string]$targetFolder.id -ne $script:selectedFolderId) {
+                if ($targetFolder -and [string]$targetFolder.id -ne $srcFolderId) {
                     $e.Effect = [Windows.Forms.DragDropEffects]::Move
                     $newHoverIdx = $index
                 } else {
@@ -3116,6 +3368,10 @@ function Show-FolderManager([ref]$Data) {
 
     $gridDragDropHandler = {
         param($sender, $e)
+        if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
+            $statusLabel.Text = "Drag a search result onto a folder in the left sidebar to move it."
+            return
+        }
         if ([string]::IsNullOrEmpty($script:selectedFolderId)) {
             $statusLabel.Text = "Please open or select a folder on the left first."
             return
@@ -3187,14 +3443,21 @@ function Show-FolderManager([ref]$Data) {
         $targetFolder = $foldersArr[$index]
         if (!$targetFolder) { return }
 
-        # Case 1: Moving a shortcut dragged from the currently open folder into another folder
+        # Case 1: Moving a shortcut dragged from the open folder or search results into another folder
         if ($e.Data.GetDataPresent([Windows.Forms.ListViewItem])) {
-            if ([string]::IsNullOrEmpty($script:selectedFolderId)) { return }
-            $sourceFolder = @($foldersArr | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
             $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
-            if (!$sourceFolder -or $null -eq $draggedItem) { return }
+            if ($null -eq $draggedItem) { return }
+            $srcFolderId = $script:selectedFolderId
+            $movedAppId = [string]$draggedItem.Tag
+            if ($null -ne $draggedItem.Tag -and $draggedItem.Tag.PSObject.Properties['IsSearchResult'] -and [bool]$draggedItem.Tag.IsSearchResult) {
+                $srcFolderId = [string]$draggedItem.Tag.FolderId
+                $movedAppId = [string]$draggedItem.Tag.AppId
+            }
+            if ([string]::IsNullOrEmpty($srcFolderId)) { return }
+            $sourceFolder = @($foldersArr | Where-Object { [string]$_.id -eq $srcFolderId })[0]
+            if (!$sourceFolder) { return }
 
-            $movedApp = script:Move-ShortcutBetweenFolders $sourceFolder $targetFolder ([string]$draggedItem.Tag)
+            $movedApp = script:Move-ShortcutBetweenFolders $sourceFolder $targetFolder $movedAppId
             if ($movedApp) {
                 script:Commit-ManagerChanges
                 script:Refresh-UI
@@ -3233,6 +3496,7 @@ function Show-FolderManager([ref]$Data) {
 
     $form.Add_Shown({
         [ModernWin32]::SetDarkTitleBar($form.Handle, $script:isDarkMode)
+        [ModernWin32]::SetCueBanner($searchBox.Handle, "Search shortcuts...")
         [ModernWin32]::SetCueBanner($newFolderName.Handle, "New folder...")
         [ModernWin32]::SetCueBanner($renameBox.Handle, "Select a folder...")
         [ModernWin32]::SetCueBanner($shortcutRenameBox.Handle, "Shortcut name")
@@ -3297,6 +3561,9 @@ function Load-Data {
     }
     if (!$data.PSObject.Properties['darkMode'] -or $null -eq $data.darkMode) {
         $data | Add-Member -NotePropertyName "darkMode" -NotePropertyValue $true -Force
+    }
+    if (!$data.PSObject.Properties['foldersHidden'] -or $null -eq $data.foldersHidden) {
+        $data | Add-Member -NotePropertyName "foldersHidden" -NotePropertyValue $false -Force
     }
     return $data
 }
@@ -3760,6 +4027,7 @@ function Refresh-Skin {
     }
     Invoke-RainmeterBangs @($preBangs)
 
+    if ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden) { return }
     if ($targets.Count -eq 0) { return }
     Start-Sleep -Milliseconds 60
 
@@ -3779,11 +4047,125 @@ function Refresh-Skin {
     Invoke-RainmeterBangs @($refreshBangs)
 }
 
+function Get-RootConfigName {
+    if (![string]::IsNullOrWhiteSpace($LauncherConfig)) {
+        return $LauncherConfig.Trim().TrimEnd('\')
+    }
+    return (Split-Path -Leaf $Root)
+}
+
+function Get-LauncherToggleBangs([bool]$IsHidden, [string]$ConfigName = "") {
+    $launcherIni = Join-Path $Root "Launcher.ini"
+    $hiddenInt = if ($IsHidden) { "1" } else { "0" }
+    $toggleLabel = if ($IsHidden) { "Show all folders" } else { "Hide all folders" }
+    $toggleFill = if ($IsHidden) { "59,130,246,75" } else { "255,255,255,22" }
+    $toggleStroke = if ($IsHidden) { "147,197,253,165" } else { "255,255,255,65" }
+
+    if (Test-Path $launcherIni) {
+        $raw = [IO.File]::ReadAllText($launcherIni, $Utf8NoBom)
+        $updated = $raw
+        if ($updated -match '(?m)^FoldersHidden=') {
+            $updated = [Regex]::Replace($updated, '(?m)^FoldersHidden=.*$', "FoldersHidden=$hiddenInt")
+        }
+        if ($updated -match '(?m)^ToggleLabel=') {
+            $updated = [Regex]::Replace($updated, '(?m)^ToggleLabel=.*$', "ToggleLabel=$toggleLabel")
+        }
+        if ($updated -match '(?m)^ToggleFill=') {
+            $updated = [Regex]::Replace($updated, '(?m)^ToggleFill=.*$', "ToggleFill=$toggleFill")
+        }
+        if ($updated -match '(?m)^ToggleStroke=') {
+            $updated = [Regex]::Replace($updated, '(?m)^ToggleStroke=.*$', "ToggleStroke=$toggleStroke")
+        }
+        if ($updated -ne $raw) {
+            [IO.File]::WriteAllText($launcherIni, $updated, $Utf8NoBom)
+        }
+    }
+
+    $cfgName = if (![string]::IsNullOrWhiteSpace($ConfigName)) { $ConfigName } else { Get-RootConfigName }
+    return @(
+        "[!SetVariable FoldersHidden `"$hiddenInt`" `"$cfgName`"]",
+        "[!SetVariable ToggleLabel `"$toggleLabel`" `"$cfgName`"]",
+        "[!SetVariable ToggleFill `"$toggleFill`" `"$cfgName`"]",
+        "[!SetVariable ToggleStroke `"$toggleStroke`" `"$cfgName`"]",
+        "[!UpdateMeter * `"$cfgName`"][!Redraw `"$cfgName`"]"
+    )
+}
+
+function Sync-LauncherToggleState([bool]$IsHidden) {
+    $bangs = Get-LauncherToggleBangs $IsHidden
+    Invoke-RainmeterBangs $bangs
+}
+
+function Set-FoldersVisibility($Data, [bool]$Hide) {
+    if ($Data.PSObject.Properties['foldersHidden']) { $Data.foldersHidden = $Hide }
+    else { $Data | Add-Member -NotePropertyName "foldersHidden" -NotePropertyValue $Hide -Force }
+    Save-Data $Data
+
+    $rootCfg = Get-RootConfigName
+    $folderNames = @(Get-FolderDirectoryNames $Data.folders)
+
+    if ($Hide) {
+        $allDirs = New-Object System.Collections.Generic.List[string]
+        foreach ($fn in $folderNames) {
+            if (![string]::IsNullOrEmpty($fn) -and !$allDirs.Contains($fn)) { [void]$allDirs.Add($fn) }
+        }
+        if (Test-Path $FolderRoot) {
+            foreach ($dir in @(Get-ChildItem -LiteralPath $FolderRoot -Directory -ErrorAction SilentlyContinue)) {
+                if (!$allDirs.Contains($dir.Name)) { [void]$allDirs.Add($dir.Name) }
+            }
+        }
+
+        $closeBangs = New-Object System.Collections.Generic.List[string]
+        foreach ($folderName in $allDirs) {
+            $cfg = "$rootCfg\Folders\$folderName"
+            $closeBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+        }
+        if ($closeBangs.Count -gt 0) {
+            Invoke-RainmeterBangs @($closeBangs)
+            Start-Sleep -Milliseconds 60
+        }
+
+        $hideBangs = New-Object System.Collections.Generic.List[string]
+        foreach ($folderName in $allDirs) {
+            $hideBangs.Add("[!DeactivateConfig `"$rootCfg\Folders\$folderName`"]")
+        }
+        foreach ($tb in (Get-LauncherToggleBangs $true $rootCfg)) {
+            $hideBangs.Add($tb)
+        }
+        Invoke-RainmeterBangs @($hideBangs)
+    } else {
+        $missingIni = $false
+        foreach ($folderName in $folderNames) {
+            if (!(Test-Path (Join-Path $FolderRoot "$folderName\Folder.ini"))) {
+                $missingIni = $true
+                break
+            }
+        }
+        if ($missingIni) {
+            [void](Write-Launcher $Data)
+        }
+
+        $showBangs = New-Object System.Collections.Generic.List[string]
+        foreach ($folderName in $folderNames) {
+            $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+            if (Test-Path $iniPath) {
+                $cfg = "$rootCfg\Folders\$folderName"
+                $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
+            }
+        }
+        foreach ($tb in (Get-LauncherToggleBangs $false $rootCfg)) {
+            $showBangs.Add($tb)
+        }
+        Invoke-RainmeterBangs @($showBangs)
+    }
+}
+
 function Sync-FolderSkins($Data = $null) {
     Write-MonitorMetrics
     if (!(Test-Path $RainmeterExe)) { return }
     if ($null -eq $Data) { $Data = Load-Data }
 
+    $isHidden = ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden)
     $stateFile = Join-Path $Resource "FolderState.txt"
     $previous = @()
     if (Test-Path $stateFile) {
@@ -3796,11 +4178,14 @@ function Sync-FolderSkins($Data = $null) {
     foreach ($folderName in ($previous | Where-Object { $_ -notin $current })) {
         $bangs.Add("[!DeactivateConfig `"$skinName\Folders\$folderName`"]")
     }
-    foreach ($folderName in $current) {
-        $bangs.Add("[!ActivateConfig `"$skinName\Folders\$folderName`" `"Folder.ini`"]")
+    if (!$isHidden) {
+        foreach ($folderName in $current) {
+            $bangs.Add("[!ActivateConfig `"$skinName\Folders\$folderName`" `"Folder.ini`"]")
+        }
     }
     Invoke-RainmeterBangs @($bangs)
     [IO.File]::WriteAllLines($stateFile, $current, $Utf8NoBom)
+    Sync-LauncherToggleState $isHidden
 }
 
 function Get-Folder($Data) {
@@ -3814,6 +4199,13 @@ $data = Load-Data
 switch ($Action) {
     "LoadFolders" { Sync-FolderSkins $data; exit 0 }
     "Manage" { Show-FolderManager ([ref]$data); exit 0 }
+    "ToggleFolders" {
+        $curHidden = ($data.PSObject.Properties['foldersHidden'] -and [bool]$data.foldersHidden)
+        Set-FoldersVisibility $data (!$curHidden)
+        exit 0
+    }
+    "HideFolders" { Set-FoldersVisibility $data $true; exit 0 }
+    "ShowFolders" { Set-FoldersVisibility $data $false; exit 0 }
     "AddFolder" {
         $name = Show-TextPrompt "Create folder" "Enter a folder name:"
         if ($name) {
