@@ -45,9 +45,17 @@ A friend of mine called my desktop ugly and cluttered and I agreed.
 
 ## Screenshots and screen recordings
 
-### Popup animation
+### Popup animations
 
-https://github.com/user-attachments/assets/0ef8dd39-c939-4c3f-af07-2b8bd8c734b6
+https://github.com/user-attachments/assets/9b8c69e9-0c02-4f7b-a9f2-09082804df3e
+
+## Icon Hover animations
+
+https://github.com/user-attachments/assets/0739f51d-e346-4b3f-8b32-0e34620c5609
+
+## Icon Click animations
+
+https://github.com/user-attachments/assets/12c6d134-09a8-4923-ab91-25df8d0559b2
 
 ### Drag & Drop shortcuts
 
