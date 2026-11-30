@@ -2012,9 +2012,71 @@ function Show-FolderManager([ref]$Data) {
 
     $layoutCard.Controls.AddRange(@($layoutCardTitle, $colsLabel, $layoutDivider, $densityLabel))
 
-    # --- Card 6: Liquid Glass Opacity ---
+    # --- Card 6: Icon & Popup Size ---
+    $sizeCard = New-Object ModernCard
+    $sizeCard.Location = New-Object Drawing.Point(0, 794)
+    $sizeCard.Size = New-Object Drawing.Size(680, 138)
+    $sizeCard.CornerRadius = 10
+
+    $sizeCardTitle = New-Object Windows.Forms.Label
+    $sizeCardTitle.Text = "Icon & Popup Size"
+    $sizeCardTitle.Location = New-Object Drawing.Point(16, 14)
+    $sizeCardTitle.Size = New-Object Drawing.Size(260, 20)
+    $sizeCardTitle.Font = $fontSection
+    $sizeCardTitle.UseMnemonic = $false
+
+    $resetSizeBtn = New-Object ModernButton
+    $resetSizeBtn.Text = "Reset Defaults"
+    $resetSizeBtn.Size = New-Object Drawing.Size(106, 26)
+    $resetSizeBtn.CornerRadius = 6
+    $resetSizeBtn.Font = $fontCaption
+
+    $initFSize   = if ($Data.Value.PSObject.Properties['folderSize'] -and $null -ne $Data.Value.folderSize) { [int]$Data.Value.folderSize } else { 100 }
+    $initPopSize = if ($Data.Value.PSObject.Properties['popupSize']  -and $null -ne $Data.Value.popupSize)  { [int]$Data.Value.popupSize }  else { 100 }
+
+    $folderSizeLabel = New-Object Windows.Forms.Label
+    $folderSizeLabel.Text = "Folder Icon Size"
+    $folderSizeLabel.Location = New-Object Drawing.Point(16, 54)
+    $folderSizeLabel.Size = New-Object Drawing.Size(130, 22)
+    $folderSizeLabel.Font = $fontBase
+    $folderSizeLabel.TextAlign = "MiddleLeft"
+
+    $folderSizeSlider = New-Object ModernSlider
+    $folderSizeSlider.Minimum = 60; $folderSizeSlider.Maximum = 150
+    $folderSizeSlider.Value = [Math]::Max(60, [Math]::Min(150, $initFSize))
+
+    $folderSizeVal = New-Object Windows.Forms.Label
+    $folderSizeVal.Text = "$($folderSizeSlider.Value)%"
+    $folderSizeVal.Size = New-Object Drawing.Size(44, 22)
+    $folderSizeVal.Font = $fontBtn
+    $folderSizeVal.TextAlign = "MiddleRight"
+
+    $popupSizeLabel = New-Object Windows.Forms.Label
+    $popupSizeLabel.Text = "Popup Size"
+    $popupSizeLabel.Location = New-Object Drawing.Point(16, 94)
+    $popupSizeLabel.Size = New-Object Drawing.Size(130, 22)
+    $popupSizeLabel.Font = $fontBase
+    $popupSizeLabel.TextAlign = "MiddleLeft"
+
+    $popupSizeSlider = New-Object ModernSlider
+    $popupSizeSlider.Minimum = 60; $popupSizeSlider.Maximum = 150
+    $popupSizeSlider.Value = [Math]::Max(60, [Math]::Min(150, $initPopSize))
+
+    $popupSizeVal = New-Object Windows.Forms.Label
+    $popupSizeVal.Text = "$($popupSizeSlider.Value)%"
+    $popupSizeVal.Size = New-Object Drawing.Size(44, 22)
+    $popupSizeVal.Font = $fontBtn
+    $popupSizeVal.TextAlign = "MiddleRight"
+
+    $sizeCard.Controls.AddRange(@(
+        $sizeCardTitle, $resetSizeBtn,
+        $folderSizeLabel, $folderSizeSlider, $folderSizeVal,
+        $popupSizeLabel,  $popupSizeSlider,  $popupSizeVal
+    ))
+
+    # --- Card 7: Liquid Glass Opacity ---
     $opacityCard = New-Object ModernCard
-    $opacityCard.Location = New-Object Drawing.Point(0, 794)
+    $opacityCard.Location = New-Object Drawing.Point(0, 944)
     $opacityCard.Size = New-Object Drawing.Size(680, 178)
     $opacityCard.CornerRadius = 10
 
@@ -2092,7 +2154,7 @@ function Show-FolderManager([ref]$Data) {
         $prevOpLabel,   $prevOpSlider,   $prevOpVal
     ))
 
-    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $hoverCard, $selCard, $animCard, $layoutCard, $opacityCard))
+    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $hoverCard, $selCard, $animCard, $layoutCard, $sizeCard, $opacityCard))
 
     function script:Layout-AppearanceCards {
         $availW = [Math]::Max(580, $appearanceView.ClientSize.Width - 6)
@@ -2101,6 +2163,7 @@ function Show-FolderManager([ref]$Data) {
         $selCard.Width = $availW
         $animCard.Width = $availW
         $layoutCard.Width = $availW
+        $sizeCard.Width = $availW
         $opacityCard.Width = $availW
 
         $padX = 16
@@ -2134,10 +2197,19 @@ function Show-FolderManager([ref]$Data) {
             $animButtons[$idx].Size = New-Object Drawing.Size($tileW, $tileH)
         }
 
+        $resetSizeBtn.Location = New-Object Drawing.Point(($availW - $resetSizeBtn.Width - 16), 11)
         $resetOpacityBtn.Location = New-Object Drawing.Point(($availW - $resetOpacityBtn.Width - 16), 11)
         $sliderX = 152
         $valX = $availW - 60
         $sliderW = [Math]::Max(180, $valX - $sliderX - 10)
+
+        $folderSizeSlider.Location = New-Object Drawing.Point($sliderX, 52)
+        $folderSizeSlider.Size = New-Object Drawing.Size($sliderW, 26)
+        $folderSizeVal.Location = New-Object Drawing.Point($valX, 54)
+
+        $popupSizeSlider.Location = New-Object Drawing.Point($sliderX, 92)
+        $popupSizeSlider.Size = New-Object Drawing.Size($sliderW, 26)
+        $popupSizeVal.Location = New-Object Drawing.Point($valX, 94)
 
         $folderOpSlider.Location = New-Object Drawing.Point($sliderX, 52)
         $folderOpSlider.Size = New-Object Drawing.Size($sliderW, 26)
@@ -2289,7 +2361,7 @@ function Show-FolderManager([ref]$Data) {
         $appHeaderTitle.BackColor = $t.Canvas; $appHeaderTitle.ForeColor = $t.TextPrimary
         $appHeaderSub.BackColor = $t.Canvas;   $appHeaderSub.ForeColor = $t.TextMuted
 
-        foreach ($card in @($styleCard, $hoverCard, $selCard, $animCard, $layoutCard, $opacityCard)) {
+        foreach ($card in @($styleCard, $hoverCard, $selCard, $animCard, $layoutCard, $sizeCard, $opacityCard)) {
             $card.OuterBackColor = $t.Canvas
             $card.CardBackColor = $t.Card
             $card.BorderColor = $t.Border
@@ -2302,6 +2374,7 @@ function Show-FolderManager([ref]$Data) {
         $selCardTitle.BackColor = $t.Card;     $selCardTitle.ForeColor = $t.TextPrimary
         $animCardTitle.BackColor = $t.Card;    $animCardTitle.ForeColor = $t.TextPrimary
         $layoutCardTitle.BackColor = $t.Card;  $layoutCardTitle.ForeColor = $t.TextPrimary
+        $sizeCardTitle.BackColor = $t.Card;    $sizeCardTitle.ForeColor = $t.TextPrimary
         $opacityCardTitle.BackColor = $t.Card; $opacityCardTitle.ForeColor = $t.TextPrimary
         $colsLabel.BackColor = $t.Card;        $colsLabel.ForeColor = $t.TextMuted
         $densityLabel.BackColor = $t.Card;     $densityLabel.ForeColor = $t.TextMuted
@@ -2313,15 +2386,16 @@ function Show-FolderManager([ref]$Data) {
         foreach ($ab in $animButtons) { Style-Btn $ab $t "Segment" $t.Card }
         foreach ($cb in $colButtons) { Style-Btn $cb $t "Segment" $t.Card }
         foreach ($db in $densityButtons) { Style-Btn $db $t "Segment" $t.Card }
+        Style-Btn $resetSizeBtn $t "Secondary" $t.Card
         Style-Btn $resetOpacityBtn $t "Secondary" $t.Card
 
-        foreach ($lbl in @($folderOpLabel, $popupOpLabel, $prevOpLabel)) {
+        foreach ($lbl in @($folderSizeLabel, $popupSizeLabel, $folderOpLabel, $popupOpLabel, $prevOpLabel)) {
             $lbl.BackColor = $t.Card; $lbl.ForeColor = $t.TextPrimary
         }
-        foreach ($valLbl in @($folderOpVal, $popupOpVal, $prevOpVal)) {
+        foreach ($valLbl in @($folderSizeVal, $popupSizeVal, $folderOpVal, $popupOpVal, $prevOpVal)) {
             $valLbl.BackColor = $t.Card; $valLbl.ForeColor = $t.AccentSoftText
         }
-        foreach ($sl in @($folderOpSlider, $popupOpSlider, $prevOpSlider)) {
+        foreach ($sl in @($folderSizeSlider, $popupSizeSlider, $folderOpSlider, $popupOpSlider, $prevOpSlider)) {
             $sl.OuterBackColor = $t.Card
             $sl.TrackColor = $t.SliderTrack
             $sl.FillColor = $t.Accent
@@ -2558,6 +2632,16 @@ function Show-FolderManager([ref]$Data) {
         foreach ($db in $densityButtons) {
             $db.IsActive = ([string]$db.Tag -eq $curDensity)
         }
+
+        $curFSize = if ($Data.Value.PSObject.Properties['folderSize'] -and $null -ne $Data.Value.folderSize) { [int]$Data.Value.folderSize } else { 100 }
+        $curFSize = [Math]::Max(60, [Math]::Min(150, $curFSize))
+        $folderSizeSlider.Value = $curFSize
+        $folderSizeVal.Text = "$curFSize%"
+
+        $curPopSize = if ($Data.Value.PSObject.Properties['popupSize'] -and $null -ne $Data.Value.popupSize) { [int]$Data.Value.popupSize } else { 100 }
+        $curPopSize = [Math]::Max(60, [Math]::Min(150, $curPopSize))
+        $popupSizeSlider.Value = $curPopSize
+        $popupSizeVal.Text = "$curPopSize%"
     }
 
     function script:Switch-Page([string]$PageName) {
@@ -3344,6 +3428,117 @@ function Show-FolderManager([ref]$Data) {
         })
     }
 
+    $script:lastSizePush = [DateTime]::MinValue
+
+    function script:Test-AllFoldersHaveSizeVars {
+        $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+        if ($folderNames.Count -eq 0) { return $false }
+        foreach ($folderName in $folderNames) {
+            $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+            if (!(Test-Path $iniPath)) { return $false }
+            $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+            if ($rawCheck -notmatch '(?m)^FolderSizeScale=' -or $rawCheck -notmatch '(?m)^PopupSizeScale=') {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    function script:Apply-FolderSizeLive([bool]$Persist) {
+        $fSize = [Math]::Max(60, [Math]::Min(150, [int]$folderSizeSlider.Value))
+
+        if (!$Persist) {
+            $now = [DateTime]::UtcNow
+            if (($now - $script:lastSizePush).TotalMilliseconds -lt 50) { return }
+            $script:lastSizePush = $now
+        }
+
+        $hasLiveSizeVars = Test-AllFoldersHaveSizeVars
+        if (!$hasLiveSizeVars) {
+            if ($Persist) {
+                if ($Data.Value.PSObject.Properties['folderSize']) { $Data.Value.folderSize = $fSize }
+                else { $Data.Value | Add-Member -NotePropertyName "folderSize" -NotePropertyValue $fSize -Force }
+                Commit-ManagerChanges
+            }
+            return
+        }
+
+        $fScaleStr = [Math]::Round($fSize / 100.0, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        $skinName = Split-Path -Leaf $Root
+        $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+        $bangList = New-Object System.Collections.Generic.List[string]
+
+        if ($Persist) {
+            if ($Data.Value.PSObject.Properties['folderSize']) { $Data.Value.folderSize = $fSize }
+            else { $Data.Value | Add-Member -NotePropertyName "folderSize" -NotePropertyValue $fSize -Force }
+            Save-Data $Data.Value
+
+            foreach ($folderName in $folderNames) {
+                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                if (Test-Path $iniPath) {
+                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $updated = [Regex]::Replace($raw, '(?m)^FolderSizeScale=.*$', "FolderSizeScale=$fScaleStr")
+                    if ($updated -ne $raw) {
+                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    }
+                }
+            }
+        }
+
+        foreach ($folderName in $folderNames) {
+            $cfg = "$skinName\Folders\$folderName"
+            $bangList.Add("[!SetVariable FolderSizeScale `"$fScaleStr`" `"$cfg`"]")
+            $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
+        }
+
+        Invoke-RainmeterBangs @($bangList)
+    }
+
+    $folderSizeSlider.Add_ValueChanged({
+        $folderSizeVal.Text = "$($folderSizeSlider.Value)%"
+        Apply-FolderSizeLive $false
+    })
+    $folderSizeSlider.Add_ValueCommitted({
+        Apply-FolderSizeLive $true
+        $statusLabel.Text = "Updated folder icon size to $($folderSizeSlider.Value)%."
+    })
+
+    $popupSizeSlider.Add_ValueChanged({
+        $popupSizeVal.Text = "$($popupSizeSlider.Value)%"
+    })
+    $popupSizeSlider.Add_ValueCommitted({
+        $popSize = [Math]::Max(60, [Math]::Min(150, [int]$popupSizeSlider.Value))
+        $curPop = if ($Data.Value.PSObject.Properties['popupSize'] -and $null -ne $Data.Value.popupSize) { [int]$Data.Value.popupSize } else { 100 }
+        if ($Data.Value.PSObject.Properties['popupSize']) { $Data.Value.popupSize = $popSize }
+        else { $Data.Value | Add-Member -NotePropertyName "popupSize" -NotePropertyValue $popSize -Force }
+        if ($curPop -ne $popSize -or !(Test-AllFoldersHaveSizeVars)) {
+            Commit-ManagerChanges
+        } else {
+            Save-Data $Data.Value
+        }
+        $statusLabel.Text = "Updated popup size to $popSize%."
+    })
+
+    $resetSizeBtn.Add_Click({
+        $prevPop = if ($Data.Value.PSObject.Properties['popupSize'] -and $null -ne $Data.Value.popupSize) { [int]$Data.Value.popupSize } else { 100 }
+        $folderSizeSlider.Value = 100
+        $popupSizeSlider.Value = 100
+        $folderSizeVal.Text = "100%"
+        $popupSizeVal.Text = "100%"
+
+        if ($Data.Value.PSObject.Properties['folderSize']) { $Data.Value.folderSize = 100 }
+        else { $Data.Value | Add-Member -NotePropertyName "folderSize" -NotePropertyValue 100 -Force }
+        if ($Data.Value.PSObject.Properties['popupSize']) { $Data.Value.popupSize = 100 }
+        else { $Data.Value | Add-Member -NotePropertyName "popupSize" -NotePropertyValue 100 -Force }
+
+        if ($prevPop -ne 100 -or !(Test-AllFoldersHaveSizeVars)) {
+            Commit-ManagerChanges
+        } else {
+            Apply-FolderSizeLive $true
+        }
+        $statusLabel.Text = "Reset sizes to defaults (Folder Icon 100%, Popup 100%)."
+    })
+
     $script:lastOpacityPush = [DateTime]::MinValue
 
     function script:Apply-OpacityLive([bool]$Persist) {
@@ -3745,6 +3940,12 @@ function Load-Data {
     if (!$data.PSObject.Properties['previewOpacity'] -or $null -eq $data.previewOpacity) {
         $data | Add-Member -NotePropertyName "previewOpacity" -NotePropertyValue 92 -Force
     }
+    if (!$data.PSObject.Properties['folderSize'] -or $null -eq $data.folderSize) {
+        $data | Add-Member -NotePropertyName "folderSize" -NotePropertyValue 100 -Force
+    }
+    if (!$data.PSObject.Properties['popupSize'] -or $null -eq $data.popupSize) {
+        $data | Add-Member -NotePropertyName "popupSize" -NotePropertyValue 100 -Force
+    }
     if (!$data.PSObject.Properties['gridColumns'] -or $null -eq $data.gridColumns) {
         $data | Add-Member -NotePropertyName "gridColumns" -NotePropertyValue 4 -Force
     }
@@ -3939,17 +4140,40 @@ function Write-Launcher($Data) {
     $popupAlphaScale = [Math]::Round($popOp / 100.0, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture)
     $previewAlpha = [int][Math]::Round(255 * ($pOp / 100.0))
 
+    $fSize = if ($Data.PSObject.Properties['folderSize'] -and $null -ne $Data.folderSize) { [int]$Data.folderSize } else { 100 }
+    $fSize = [Math]::Max(60, [Math]::Min(150, $fSize))
+    $popSize = if ($Data.PSObject.Properties['popupSize'] -and $null -ne $Data.popupSize) { [int]$Data.popupSize } else { 100 }
+    $popSize = [Math]::Max(60, [Math]::Min(150, $popSize))
+    $folderSizeNum = [Math]::Round($fSize / 100.0, 2)
+    $popupSizeNum = [Math]::Round($popSize / 100.0, 2)
+    $folderSizeScale = $folderSizeNum.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    $popupSizeScale = $popupSizeNum.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+
     $appCols = if ($Data.PSObject.Properties['gridColumns'] -and $null -ne $Data.gridColumns) { [int]$Data.gridColumns } else { 4 }
     if ($appCols -notin @(3, 4, 5)) { $appCols = 4 }
 
     $density = if ($Data.PSObject.Properties['gridDensity'] -and $Data.gridDensity) { [string]$Data.gridDensity } else { "Standard" }
-    if ($density -eq "Compact") {
-        $cellW = 84; $cellH = 82; $padX = 12; $padY = 42
-        $iconSize = 34; $labelOffset = 38; $labelH = 36; $bottomPad = 12
+    $isCompact = ($density -eq "Compact")
+    if ($isCompact) {
+        $baseCellW = 84; $baseCellH = 82; $basePadX = 12; $basePadY = 42
+        $baseIconSize = 34; $baseLabelOffset = 38; $baseLabelH = 36; $baseBottomPad = 12
     } else {
-        $cellW = 104; $cellH = 98; $padX = 16; $padY = 48
-        $iconSize = 40; $labelOffset = 45; $labelH = 44; $bottomPad = 16
+        $baseCellW = 104; $baseCellH = 98; $basePadX = 16; $basePadY = 48
+        $baseIconSize = 40; $baseLabelOffset = 45; $baseLabelH = 44; $baseBottomPad = 16
     }
+    $cellW         = [int][Math]::Round($baseCellW * $popupSizeNum)
+    $cellH         = [int][Math]::Round($baseCellH * $popupSizeNum)
+    $padX          = [int][Math]::Round($basePadX * $popupSizeNum)
+    $padY          = [int][Math]::Round($basePadY * $popupSizeNum)
+    $iconSize      = [Math]::Max(18, [int][Math]::Round($baseIconSize * $popupSizeNum))
+    $labelOffset   = [int][Math]::Round($baseLabelOffset * $popupSizeNum)
+    $labelH        = [Math]::Max(20, [int][Math]::Round($baseLabelH * $popupSizeNum))
+    $bottomPad     = [int][Math]::Round($baseBottomPad * $popupSizeNum)
+    $appFontSize   = [Math]::Max(7, [int][Math]::Round(9 * $popupSizeNum))
+    $emptyFontSize = [Math]::Max(8, [int][Math]::Round(10 * $popupSizeNum))
+    $boxPadX       = [Math]::Max(2, [int][Math]::Round(3 * $popupSizeNum))
+    $boxPadTop     = [Math]::Max(3, [int][Math]::Round(6 * $popupSizeNum))
+    $labelPadW     = [Math]::Max(6, [int][Math]::Round(10 * $popupSizeNum))
 
     # Only delete directories for folders that were removed from Data.json
     $removedFolders = New-Object System.Collections.Generic.List[string]
@@ -3975,8 +4199,9 @@ function Write-Launcher($Data) {
             $x = $existingPos[$folderName].X
             $y = $existingPos[$folderName].Y
         } else {
-            $x = 36 + (($i % 5) * 124)
-            $y = 18 + ([Math]::Floor($i / 5) * 100)
+            $gridScale = [Math]::Max(1.0, $folderSizeNum)
+            $x = 36 + (($i % 5) * [int][Math]::Round(124 * $gridScale))
+            $y = 18 + ([Math]::Floor($i / 5) * [int][Math]::Round(100 * $gridScale))
         }
 
         $folderLines = New-Object System.Collections.Generic.List[string]
@@ -4008,6 +4233,8 @@ function Write-Launcher($Data) {
         $folderLines.Add("FolderAlphaScale=$folderAlphaScale")
         $folderLines.Add("PopupAlphaScale=$popupAlphaScale")
         $folderLines.Add("PreviewAlpha=$previewAlpha")
+        $folderLines.Add("FolderSizeScale=$folderSizeScale")
+        $folderLines.Add("PopupSizeScale=$popupSizeScale")
 
         $folderAccent = if ($folder.PSObject.Properties['accentColor']) { [string]$folder.accentColor } else { "" }
         $tintPalette = Get-FolderTintPalette $folderAccent
@@ -4028,6 +4255,9 @@ function Write-Launcher($Data) {
         $folderLines.Add("CellH=$cellH")
         $folderLines.Add("PadX=$padX")
         $folderLines.Add("PadY=$padY")
+        $folderLines.Add("IsCompact=$(if ($isCompact) { 1 } else { 0 })")
+        $folderLines.Add("IconSize=$iconSize")
+        $folderLines.Add("LabelOffset=$labelOffset")
         $folderLines.Add("FolderPath=#CURRENTCONFIGDIR#")
         $folderLines.Add("")
         $folderLines.Add("@Include=#@#FolderTemplate.inc")
@@ -4043,10 +4273,10 @@ function Write-Launcher($Data) {
             $folderLines.Add("[FolderCustomIconOverlay]")
             $folderLines.Add("Meter=Image")
             $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$folderIcon")
-            $folderLines.Add("X=(40 + #IconOffsetX#)")
-            $folderLines.Add("Y=(26 + #IconOffsetY#)")
-            $folderLines.Add("W=32")
-            $folderLines.Add("H=32")
+            $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Floor((Round(48 * #FolderSizeScale#) - Round(32 * #FolderSizeScale#)) / 2)) + #IconOffsetX#)")
+            $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Floor((Round(48 * #FolderSizeScale#) - Round(32 * #FolderSizeScale#)) / 2)) + #IconOffsetY#)")
+            $folderLines.Add("W=(Round(32 * #FolderSizeScale#))")
+            $folderLines.Add("H=(Round(32 * #FolderSizeScale#))")
             $folderLines.Add("ImageAlpha=#PreviewAlpha#")
             $folderLines.Add("PreserveAspectRatio=1")
             $folderLines.Add("DynamicVariables=1")
@@ -4059,18 +4289,18 @@ function Write-Launcher($Data) {
                 $pApp = $apps[$p]
                 $pCol = $p % 2
                 $pRow = [Math]::Floor($p / 2)
-                $px = 38 + ($pCol * 20)
-                $py = 24 + ($pRow * 20)
+                $pOffX = 6 + ($pCol * 20)
+                $pOffY = 6 + ($pRow * 20)
                 $pIcon = [string]$pApp.icon
                 if (!$pIcon -or !$iconSet.Contains($pIcon)) { $pIcon = "app_default.png" }
 
                 $folderLines.Add("[FolderPreview_${p}]")
                 $folderLines.Add("Meter=Image")
                 $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$pIcon")
-                $folderLines.Add("X=($px + #IconOffsetX#)")
-                $folderLines.Add("Y=($py + #IconOffsetY#)")
-                $folderLines.Add("W=16")
-                $folderLines.Add("H=16")
+                $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Round($pOffX * #FolderSizeScale#)) + #IconOffsetX#)")
+                $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Round($pOffY * #FolderSizeScale#)) + #IconOffsetY#)")
+                $folderLines.Add("W=(Round(16 * #FolderSizeScale#))")
+                $folderLines.Add("H=(Round(16 * #FolderSizeScale#))")
                 $folderLines.Add("ImageAlpha=#PreviewAlpha#")
                 $folderLines.Add("PreserveAspectRatio=1")
                 $folderLines.Add("DynamicVariables=1")
@@ -4081,16 +4311,19 @@ function Write-Launcher($Data) {
         }
 
         if ($apps.Count -eq 0) {
+            $emptyX = [int][Math]::Round(16 * $popupSizeNum)
+            $emptyY = [int][Math]::Round(50 * $popupSizeNum)
+            $emptyH = [Math]::Max(18, [int][Math]::Round(24 * $popupSizeNum))
             $folderLines.Add("[PanelEmpty]")
             $folderLines.Add("Meter=String")
             $folderLines.Add("Group=PanelContent")
-            $folderLines.Add("X=(#PanelX# + 16)")
-            $folderLines.Add("Y=(#PanelY# + 50)")
-            $folderLines.Add("W=$($panelW - 32)")
-            $folderLines.Add("H=24")
+            $folderLines.Add("X=(#PanelX# + $emptyX)")
+            $folderLines.Add("Y=(#PanelY# + $emptyY)")
+            $folderLines.Add("W=$($panelW - (2 * $emptyX))")
+            $folderLines.Add("H=$emptyH")
             $folderLines.Add("Text=No shortcuts yet.")
             $folderLines.Add("FontFace=Segoe UI")
-            $folderLines.Add("FontSize=10")
+            $folderLines.Add("FontSize=$emptyFontSize")
             $folderLines.Add("FontColor=175,185,205,#AnimAlpha#")
             $folderLines.Add("AntiAlias=1")
             $folderLines.Add("DynamicVariables=1")
@@ -4110,16 +4343,16 @@ function Write-Launcher($Data) {
             $relLabelY = $relIconY + $labelOffset
 
             # Full-tile hitbox dimensions (read directly by FolderPopup.lua via GetH())
-            $relBoxX = $padX + ($col * $cellW) + 3
-            $relBoxY = $relIconY - 6
-            $boxW = $cellW - 6
-            if ($density -eq "Compact") {
-                $boxH = 72
+            $relBoxX = $padX + ($col * $cellW) + $boxPadX
+            $relBoxY = $relIconY - $boxPadTop
+            $boxW = $cellW - (2 * $boxPadX)
+            if ($isCompact) {
+                $boxH = [int][Math]::Round(72 * $popupSizeNum)
             } else {
                 $nameLen = ([string]$app.name).Length
-                if ($nameLen -le 13) { $boxH = 74 }
-                elseif ($nameLen -le 26) { $boxH = 88 }
-                else { $boxH = 96 }
+                if ($nameLen -le 13) { $boxH = [int][Math]::Round(74 * $popupSizeNum) }
+                elseif ($nameLen -le 26) { $boxH = [int][Math]::Round(88 * $popupSizeNum) }
+                else { $boxH = [int][Math]::Round(96 * $popupSizeNum) }
             }
 
             $appName = Escape-Ini ([string]$app.name)
@@ -4147,11 +4380,11 @@ function Write-Launcher($Data) {
             $folderLines.Add("Group=PanelContent")
             $folderLines.Add("X=(#PanelX# + $relCenterX)")
             $folderLines.Add("Y=(#PanelY# + $relLabelY)")
-            $folderLines.Add("W=$($cellW - 10)")
+            $folderLines.Add("W=$($cellW - $labelPadW)")
             $folderLines.Add("H=$labelH")
             $folderLines.Add("Text=$appName")
             $folderLines.Add("FontFace=Segoe UI")
-            $folderLines.Add("FontSize=9")
+            $folderLines.Add("FontSize=$appFontSize")
             $folderLines.Add("FontWeight=400")
             $folderLines.Add("FontColor=255,255,255,#AnimAlpha#")
             $folderLines.Add("StringAlign=Center")

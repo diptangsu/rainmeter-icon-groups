@@ -75,6 +75,32 @@ local function LoadMonitorMetrics()
     return nil
 end
 
+local function GetFolderMetrics()
+    local fs = tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
+    if fs < 0.5 then fs = 0.5 elseif fs > 2.0 then fs = 2.0 end
+    local centerX = max(42, floor(56 * fs + 0.5))
+    local sq = floor(48 * fs + 0.5)
+    local iconX = centerX - floor(24 * fs + 0.5)
+    local iconY = max(14, floor(18 * fs + 0.5))
+    local labelGap = max(2, floor(2 * fs + 0.5))
+    local labelH = max(24, floor(32 * fs + 0.5))
+    local labelBottom = iconY + sq + labelGap + labelH
+    local centerY = iconY + floor((sq + labelH) * 0.375 + 0.5)
+    local rightEdge = iconX + sq + floor(6 * fs + 0.5)
+    local topGapY = max(4, iconY - floor(10 * fs + 0.5))
+    local defaultPanelX = max(18, iconX - floor(14 * fs + 0.5))
+    local defaultPanelY = labelBottom + 4
+    return {
+        fs = fs,
+        centerX = centerX,
+        centerY = centerY,
+        rightEdge = rightEdge,
+        topGapY = topGapY,
+        defaultPanelX = defaultPanelX,
+        defaultPanelY = defaultPanelY
+    }
+end
+
 function Initialize()
     isOpen = false
     animState = "idle"
@@ -101,11 +127,26 @@ function Initialize()
     didMove = false
     pendingRestore = false
 
+    -- Ensure size scale variables exist even on skins refreshed before Folder.ini is regenerated
+    local initSizeBangs = ''
+    local fsVar = SKIN:GetVariable('FolderSizeScale')
+    local psVar = SKIN:GetVariable('PopupSizeScale')
+    if not fsVar or fsVar == '' then
+        initSizeBangs = initSizeBangs .. '[!SetVariable FolderSizeScale 1]'
+    end
+    if not psVar or psVar == '' then
+        initSizeBangs = initSizeBangs .. '[!SetVariable PopupSizeScale 1]'
+    end
+
+    cachedPopupScale = tonumber(psVar) or 1.0
+    if cachedPopupScale < 0.5 then cachedPopupScale = 0.5 elseif cachedPopupScale > 2.0 then cachedPopupScale = 2.0 end
+
+    local fm = GetFolderMetrics()
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
     cachedPanelW = tonumber(SKIN:GetVariable('PanelWidth')) or 448
     cachedPanelH = tonumber(SKIN:GetVariable('PanelHeight')) or 146
-    cachedPanelX = DEFAULT_PANEL_X
-    cachedPanelY = DEFAULT_PANEL_Y
+    cachedPanelX = fm.defaultPanelX
+    cachedPanelY = fm.defaultPanelY
 
     -- Precomputed skin-local monitor clamp bounds for the active popup animation
     cachedMinLocalX = GLOW_PAD_L
@@ -119,9 +160,14 @@ function Initialize()
     cachedCellH = tonumber(SKIN:GetVariable('CellH')) or 98
     cachedPadX = tonumber(SKIN:GetVariable('PadX')) or 16
     cachedPadY = tonumber(SKIN:GetVariable('PadY')) or 48
-    cachedIsCompact = (cachedCellW <= 90)
-    cachedIconSize = cachedIsCompact and 34 or 40
-    cachedLabelOffset = cachedIsCompact and 38 or 45
+    local isCompactVar = tonumber(SKIN:GetVariable('IsCompact'))
+    if isCompactVar ~= nil then
+        cachedIsCompact = (isCompactVar == 1)
+    else
+        cachedIsCompact = (cachedCellW <= 90)
+    end
+    cachedIconSize = tonumber(SKIN:GetVariable('IconSize')) or max(18, floor((cachedIsCompact and 34 or 40) * cachedPopupScale + 0.5))
+    cachedLabelOffset = tonumber(SKIN:GetVariable('LabelOffset')) or floor((cachedIsCompact and 38 or 45) * cachedPopupScale + 0.5)
     cachedAppCount = tonumber(SKIN:GetVariable('AppCount'))
     if not cachedAppCount then
         local c = 0
@@ -140,7 +186,8 @@ function Initialize()
     lastShiftY = -9999
     lastMatrix = ""
 
-    SKIN:Bang('[!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]')
+    local initTail = (initSizeBangs ~= '') and (initSizeBangs .. '[!UpdateMeter *][!Redraw]') or ''
+    SKIN:Bang('[!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' .. initTail)
 end
 
 function TogglePanel()
@@ -152,7 +199,9 @@ function TogglePanel()
 end
 
 local function GetTileBoxSize(idx)
-    local boxW = cachedCellW - 6
+    local ps = cachedPopupScale or 1.0
+    local boxPadX = max(2, floor(3 * ps + 0.5))
+    local boxW = cachedCellW - (2 * boxPadX)
     local hitbox = SKIN:GetMeter('AppHitbox_' .. idx)
     if hitbox then
         local h = hitbox:GetH()
@@ -161,19 +210,19 @@ local function GetTileBoxSize(idx)
         end
     end
 
-    local boxH = cachedIsCompact and 72 or 88
+    local baseH = cachedIsCompact and 72 or 88
     local labelMeter = SKIN:GetMeter('AppLabel_' .. idx)
     if labelMeter and not cachedIsCompact then
         local textLen = #(labelMeter:GetOption('Text') or '')
         if textLen <= 13 then
-            boxH = 74
+            baseH = 74
         elseif textLen <= 26 then
-            boxH = 88
+            baseH = 88
         else
-            boxH = 96
+            baseH = 96
         end
     end
-    return boxW, boxH
+    return boxW, floor(baseH * ps + 0.5)
 end
 
 function RestoreIcon(idx)
@@ -241,17 +290,20 @@ function HoverApp(idx)
 
     local col = idx % cachedCols
     local row = floor(idx / cachedCols)
+    local ps = cachedPopupScale or 1.0
+    local boxPadX = max(2, floor(3 * ps + 0.5))
+    local boxPadTop = max(3, floor(6 * ps + 0.5))
     local baseIconY = cachedPadY + (row * cachedCellH)
     local relCenterX = cachedPadX + (col * cachedCellW) + floor(cachedCellW / 2)
     local hoverW, hoverH = GetTileBoxSize(idx)
-    local relBoxX = cachedPadX + (col * cachedCellW) + 3
-    local relBoxY = baseIconY - 6
-    local spotR = cachedIsCompact and 30 or 36
+    local relBoxX = cachedPadX + (col * cachedCellW) + boxPadX
+    local relBoxY = baseIconY - boxPadTop
+    local spotR = floor((cachedIsCompact and 30 or 36) * ps + 0.5)
     local spotX = relCenterX - spotR
     local spotY = (baseIconY + floor(cachedIconSize / 2)) - spotR
-    local liftW = cachedIconSize + 8
+    local liftW = cachedIconSize + max(4, floor(8 * ps + 0.5))
     local liftX = relCenterX - floor(liftW / 2)
-    local liftY = baseIconY + cachedIconSize - 5
+    local liftY = baseIconY + cachedIconSize - max(3, floor(5 * ps + 0.5))
 
     local bangs = {}
     if hoveredIdx ~= idx or activeHoverMeter ~= meterName then
@@ -339,75 +391,82 @@ function SelectApp(idx)
     local col = idx % cachedCols
     local row = floor(idx / cachedCols)
 
+    local ps = cachedPopupScale or 1.0
+    local boxPadX = max(2, floor(3 * ps + 0.5))
+    local boxPadTop = max(3, floor(6 * ps + 0.5))
     local relCenterX = cachedPadX + (col * cachedCellW) + floor(cachedCellW / 2)
     local baseIconX = relCenterX - floor(cachedIconSize / 2)
     local baseIconY = cachedPadY + (row * cachedCellH)
     local iconName = 'AppIcon_' .. idx
     local labelName = 'AppLabel_' .. idx
     local selW, selH = GetTileBoxSize(idx)
-    local relBoxX = cachedPadX + (col * cachedCellW) + 3
-    local relBoxY = baseIconY - 6
+    local relBoxX = cachedPadX + (col * cachedCellW) + boxPadX
+    local relBoxY = baseIconY - boxPadTop
 
-    local expIconX = baseIconX - 3
-    local expIconY = baseIconY - 3
-    local expIconSize = cachedIconSize + 6
-    local expLabelY = baseIconY + cachedLabelOffset + 3
+    local grow3 = max(1, floor(3 * ps + 0.5))
+    local grow2 = max(1, floor(2 * ps + 0.5))
+    local grow1 = max(1, floor(1 * ps + 0.5))
+
+    local expIconX = baseIconX - grow3
+    local expIconY = baseIconY - grow3
+    local expIconSize = cachedIconSize + (2 * grow3)
+    local expLabelY = baseIconY + cachedLabelOffset + grow3
 
     if selStyle == 'ElevatedTile' then
-        expIconX = baseIconX - 2
-        expIconY = baseIconY - 4
-        expIconSize = cachedIconSize + 4
-        expLabelY = baseIconY + cachedLabelOffset + 1
+        expIconX = baseIconX - grow2
+        expIconY = baseIconY - max(2, floor(4 * ps + 0.5))
+        expIconSize = cachedIconSize + (2 * grow2)
+        expLabelY = baseIconY + cachedLabelOffset + grow1
     elseif selStyle == 'FocusedFrame' then
-        expIconX = baseIconX - 1
-        expIconY = baseIconY - 1
-        expIconSize = cachedIconSize + 2
-        expLabelY = baseIconY + cachedLabelOffset + 1
+        expIconX = baseIconX - grow1
+        expIconY = baseIconY - grow1
+        expIconSize = cachedIconSize + (2 * grow1)
+        expLabelY = baseIconY + cachedLabelOffset + grow1
     elseif selStyle == 'DoubleNeon' then
-        expIconX = baseIconX - 2
-        expIconY = baseIconY - 2
-        expIconSize = cachedIconSize + 4
-        expLabelY = baseIconY + cachedLabelOffset + 2
+        expIconX = baseIconX - grow2
+        expIconY = baseIconY - grow2
+        expIconSize = cachedIconSize + (2 * grow2)
+        expLabelY = baseIconY + cachedLabelOffset + grow2
     elseif selStyle == 'FinderPill' then
-        expIconX = baseIconX - 1
-        expIconY = baseIconY - 1
-        expIconSize = cachedIconSize + 2
+        expIconX = baseIconX - grow1
+        expIconY = baseIconY - grow1
+        expIconSize = cachedIconSize + (2 * grow1)
         expLabelY = baseIconY + cachedLabelOffset
     end
 
-    local frameS = cachedIsCompact and 46 or 52
+    local frameS = floor((cachedIsCompact and 46 or 52) * ps + 0.5)
     local frameX = relCenterX - floor(frameS / 2)
     local frameY = (baseIconY + floor(cachedIconSize / 2)) - floor(frameS / 2)
 
-    local spotR = cachedIsCompact and 32 or 38
+    local spotR = floor((cachedIsCompact and 32 or 38) * ps + 0.5)
     local spotX = relCenterX - spotR
     local spotY = (baseIconY + floor(cachedIconSize / 2)) - spotR
 
-    local haloCY = 6 + floor(cachedIconSize / 2)
-    local haloR = cachedIsCompact and 22 or 26
+    local haloCY = boxPadTop + floor(cachedIconSize / 2)
+    local haloR = floor((cachedIsCompact and 22 or 26) * ps + 0.5)
     local labelMeter = SKIN:GetMeter(labelName)
     local textLen = labelMeter and #(labelMeter:GetOption('Text') or '') or 12
-    local maxPillW = cachedCellW - 8
+    local maxPillW = cachedCellW - max(4, floor(8 * ps + 0.5))
     local pillW = maxPillW
-    local pillH = 22
+    local pillH = floor(22 * ps + 0.5)
     if cachedIsCompact then
         if textLen <= 11 then
-            pillW = min(maxPillW, max(44, textLen * 7 + 16))
-            pillH = 20
+            pillW = min(maxPillW, max(floor(44 * ps + 0.5), floor((textLen * 7 + 16) * ps + 0.5)))
+            pillH = floor(20 * ps + 0.5)
         else
-            pillH = 34
+            pillH = floor(34 * ps + 0.5)
         end
     else
         if textLen <= 13 then
-            pillW = min(maxPillW, max(48, textLen * 7 + 18))
-            pillH = 21
+            pillW = min(maxPillW, max(floor(48 * ps + 0.5), floor((textLen * 7 + 18) * ps + 0.5)))
+            pillH = floor(21 * ps + 0.5)
         elseif textLen <= 26 then
-            pillH = 35
+            pillH = floor(35 * ps + 0.5)
         else
-            pillH = 44
+            pillH = floor(44 * ps + 0.5)
         end
     end
-    local pillY = cachedLabelOffset + 4
+    local pillY = cachedLabelOffset + max(2, floor(4 * ps + 0.5))
 
     local bangs = {}
     if hoveredIdx == idx or liftedIdx == idx then
@@ -669,7 +728,7 @@ function Update()
             lastHoverAlpha = hoverAlpha
             bangs[#bangs + 1] = '[!SetVariable HoverAlpha ' .. hoverAlpha .. ']'
             if style == 'IconLift' and liftedIdx >= 0 and liftedIdx ~= selectedIdx then
-                local liftPx = floor(4 * hoverAlpha + 0.5)
+                local liftPx = floor(4 * (cachedPopupScale or 1.0) * hoverAlpha + 0.5)
                 if liftPx ~= lastLiftPx then
                     lastLiftPx = liftPx
                     bangs[#bangs + 1] = BuildIconLiftBang(liftedIdx, liftPx)
@@ -880,15 +939,17 @@ local function EnumerateRainmeterMonitors()
     return list
 end
 
-local function ResolveMonitorForFolder(origX, origY, monitors)
+local function ResolveMonitorForFolder(origX, origY, monitors, fm)
     if origX == nil or origY == nil then
         return monitors[1]
     end
+    local iconCX = (fm and fm.centerX) or ICON_CENTER_X
+    local iconCY = (fm and fm.centerY) or ICON_CENTER_Y
 
     -- Pass 1: Strict half-open work-area containment of visible folder icon center
     for _, m in ipairs(monitors) do
-        local ax = origX + (ICON_CENTER_X * m.effScaleX)
-        local ay = origY + (ICON_CENTER_Y * m.effScaleY)
+        local ax = origX + (iconCX * m.effScaleX)
+        local ay = origY + (iconCY * m.effScaleY)
         if ax >= m.wx and ax < (m.wx + m.ww) and ay >= m.wy and ay < (m.wy + m.wh) then
             return m
         end
@@ -896,8 +957,8 @@ local function ResolveMonitorForFolder(origX, origY, monitors)
 
     -- Pass 2: Strict half-open full screen-area containment (catches folders near/over taskbar)
     for _, m in ipairs(monitors) do
-        local ax = origX + (ICON_CENTER_X * m.effScaleX)
-        local ay = origY + (ICON_CENTER_Y * m.effScaleY)
+        local ax = origX + (iconCX * m.effScaleX)
+        local ay = origY + (iconCY * m.effScaleY)
         if ax >= m.sx and ax < (m.sx + m.sw) and ay >= m.sy and ay < (m.sy + m.sh) then
             return m
         end
@@ -907,8 +968,8 @@ local function ResolveMonitorForFolder(origX, origY, monitors)
     local best = monitors[1]
     local bestDistSq = 1e30
     for _, m in ipairs(monitors) do
-        local ax = origX + (ICON_CENTER_X * m.effScaleX)
-        local ay = origY + (ICON_CENTER_Y * m.effScaleY)
+        local ax = origX + (iconCX * m.effScaleX)
+        local ay = origY + (iconCY * m.effScaleY)
         local cx = min(max(ax, m.sx), m.sx + m.sw)
         local cy = min(max(ay, m.sy), m.sy + m.sh)
         local dx = ax - cx
@@ -998,8 +1059,12 @@ function OpenPanel()
         didMove = false
     end
 
+    local fm = GetFolderMetrics()
+    local defPanelX = fm.defaultPanelX
+    local defPanelY = fm.defaultPanelY
+
     local monitors = EnumerateRainmeterMonitors()
-    local activeMon = ResolveMonitorForFolder(savedOrigX, savedOrigY, monitors)
+    local activeMon = ResolveMonitorForFolder(savedOrigX, savedOrigY, monitors, fm)
     local workX, workY = activeMon.wx, activeMon.wy
     local rightEdge = workX + activeMon.ww
     local bottomEdge = workY + activeMon.wh
@@ -1022,8 +1087,8 @@ function OpenPanel()
     local newSkinY = savedOrigY
     local iconOffsetX = 0
     local iconOffsetY = 0
-    local panelX = DEFAULT_PANEL_X
-    local panelY = DEFAULT_PANEL_Y
+    local panelX = defPanelX
+    local panelY = defPanelY
 
     openLeft = false
     openUp = false
@@ -1046,11 +1111,11 @@ function OpenPanel()
         if maxPopupY_s < minPopupY_s then maxPopupY_s = minPopupY_s end
 
         -- Horizontal edge resolution (both right and left monitor boundaries)
-        local defaultPopupX_s = savedOrigX + (DEFAULT_PANEL_X * effScaleX)
+        local defaultPopupX_s = savedOrigX + (defPanelX * effScaleX)
         local desiredPopupX_s = defaultPopupX_s
         if defaultPopupX_s > maxPopupX_s then
             openLeft = true
-            desiredPopupX_s = savedOrigX + ((ICON_RIGHT_EDGE - cachedPanelW) * effScaleX)
+            desiredPopupX_s = savedOrigX + ((fm.rightEdge - cachedPanelW) * effScaleX)
             desiredPopupX_s = max(minPopupX_s, min(desiredPopupX_s, maxPopupX_s))
         elseif defaultPopupX_s < minPopupX_s then
             desiredPopupX_s = minPopupX_s
@@ -1058,8 +1123,8 @@ function OpenPanel()
 
         -- Vertical edge resolution (both bottom/taskbar and top monitor boundaries)
         local showStackDeck = (tonumber(SKIN:GetVariable('ShowStackDeck')) == 1)
-        local topGapY = showStackDeck and 0 or ICON_TOP_GAP_Y
-        local defaultPopupY_s = savedOrigY + (DEFAULT_PANEL_Y * effScaleY)
+        local topGapY = showStackDeck and 0 or fm.topGapY
+        local defaultPopupY_s = savedOrigY + (defPanelY * effScaleY)
         local desiredPopupY_s = defaultPopupY_s
         if defaultPopupY_s > maxPopupY_s then
             openUp = true
@@ -1070,7 +1135,7 @@ function OpenPanel()
         end
 
         -- Solve (newSkinX, iconOffsetX, panelX) keeping iconOffsetX >= 0 and icon pixel-locked
-        local minLocalPanelX = max(DEFAULT_PANEL_X, overL + 2)
+        local minLocalPanelX = max(defPanelX, overL + 2)
         local candSkinX = floor(desiredPopupX_s - (minLocalPanelX * effScaleX) + 0.5)
         if candSkinX < savedOrigX then
             iconOffsetX = ceil((savedOrigX - candSkinX) / effScaleX)
@@ -1098,7 +1163,7 @@ function OpenPanel()
         else
             newSkinY = savedOrigY
             iconOffsetY = 0
-            panelY = max(DEFAULT_PANEL_Y, floor((desiredPopupY_s - newSkinY) / effScaleY + 0.5))
+            panelY = max(defPanelY, floor((desiredPopupY_s - newSkinY) / effScaleY + 0.5))
         end
 
         -- Precompute skin-local monitor clamp limits including [PanelGlow] outer halo headroom
@@ -1191,8 +1256,9 @@ function FinishClose(immediate)
     hoverAlpha = 0
     hoverTarget = 0
     lastHoverAlpha = 0
-    cachedPanelX = DEFAULT_PANEL_X
-    cachedPanelY = DEFAULT_PANEL_Y
+    local fm = GetFolderMetrics()
+    cachedPanelX = fm.defaultPanelX
+    cachedPanelY = fm.defaultPanelY
     cachedMinLocalX = GLOW_PAD_L
     cachedMaxLocalRight = 99999
     cachedMinLocalY = GLOW_PAD_T
@@ -1211,7 +1277,7 @@ function FinishClose(immediate)
         '[!SetVariable AnimShiftX 0][!SetVariable AnimShiftY 0]' ..
         '[!SetVariable PanelMatrix "1;0;0;1;0;0"]' ..
         '[!SetVariable IconOffsetX 0][!SetVariable IconOffsetY 0]' ..
-        '[!SetVariable PanelX ' .. DEFAULT_PANEL_X .. '][!SetVariable PanelY ' .. DEFAULT_PANEL_Y .. ']' ..
+        '[!SetVariable PanelX ' .. fm.defaultPanelX .. '][!SetVariable PanelY ' .. fm.defaultPanelY .. ']' ..
         '[!KeepOnScreen 0][!UpdateMeter *][!Redraw]'
 
     if needsMove and not immediate then
