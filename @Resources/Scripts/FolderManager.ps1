@@ -235,6 +235,32 @@ if (!(Test-Path $RainmeterExe)) {
     $RainmeterExe = Join-Path ${env:ProgramFiles(x86)} "Rainmeter\Rainmeter.exe"
 }
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$Utf16LeBom = New-Object System.Text.UnicodeEncoding($false, $true)
+
+function Test-IsUtf16LeBom([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        $fs = [IO.File]::OpenRead($Path)
+        try {
+            if ($fs.Length -lt 2) { return $false }
+            $b0 = $fs.ReadByte()
+            $b1 = $fs.ReadByte()
+            return ($b0 -eq 0xFF -and $b1 -eq 0xFE)
+        } finally {
+            $fs.Dispose()
+        }
+    } catch {
+        return $false
+    }
+}
+
+function Read-IniText([string]$Path) {
+    return [IO.File]::ReadAllText($Path)
+}
+
+function Write-IniText([string]$Path, [string]$Content) {
+    [IO.File]::WriteAllText($Path, $Content, $Utf16LeBom)
+}
 $MonitorMetricsFile = Join-Path $Resource "MonitorMetrics.lua"
 
 function Normalize-HexColor([string]$HexColor) {
@@ -1162,6 +1188,15 @@ function Select-Item([string]$Title, [string[]]$Items) {
 
 function Show-FolderManager([ref]$Data) {
     Write-MonitorMetrics
+    $initNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
+    foreach ($fn in $initNames) {
+        $pIni = Join-Path $FolderRoot "$fn\Folder.ini"
+        if ((Test-Path $pIni) -and !(Test-IsUtf16LeBom $pIni)) {
+            $initSync = Write-Launcher $Data.Value
+            Refresh-Skin $Data.Value -TargetFolders $initSync.Changed -RemovedFolders $initSync.Removed -CreatedFolders $initSync.Created -CreatedPositions $initSync.CreatedPositions
+            break
+        }
+    }
 
     $script:isDarkMode = $true
     if ($Data.Value.PSObject.Properties['darkMode'] -and $null -ne $Data.Value.darkMode) {
@@ -2740,7 +2775,7 @@ function Show-FolderManager([ref]$Data) {
         $iniPath = if ($folderDirName) { Join-Path $FolderRoot "$folderDirName\Folder.ini" } else { "" }
         $hasLiveTintVars = $false
         if ($iniPath -and (Test-Path $iniPath)) {
-            $existingIni = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+            $existingIni = Read-IniText $iniPath
             if ($existingIni -match '(?m)^FolderFillRGB=' -and $existingIni -match '(?m)^PopupGlowRGB=' -and $existingIni -match '(?m)^SelPillTopRGB=') {
                 $hasLiveTintVars = $true
             }
@@ -3299,7 +3334,7 @@ function Show-FolderManager([ref]$Data) {
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (!(Test-Path $iniPath)) { $allHaveLiveVar = $false; break }
-                $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                $rawCheck = Read-IniText $iniPath
                 if ($rawCheck -notmatch '(?m)^ShowStackDeck=') { $allHaveLiveVar = $false; break }
             }
 
@@ -3309,11 +3344,11 @@ function Show-FolderManager([ref]$Data) {
                 $meterBang = if ($chosenStyle -eq "StackedDeck") { "!ShowMeter" } else { "!HideMeter" }
                 foreach ($folderName in $folderNames) {
                     $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
-                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^FolderStyle=.*$', "FolderStyle=$chosenStyle")
                     $updated = [Regex]::Replace($updated, '(?m)^ShowStackDeck=.*$', "ShowStackDeck=$showDeckVal")
-                    if ($updated -ne $raw) {
-                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
                     }
                     $cfg = "$skinName\Folders\$folderName"
                     $bangList.Add("[!SetVariable FolderStyle `"$chosenStyle`" `"$cfg`"]")
@@ -3350,7 +3385,7 @@ function Show-FolderManager([ref]$Data) {
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (!(Test-Path $iniPath)) { $allHaveHoverVar = $false; break }
-                $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                $rawCheck = Read-IniText $iniPath
                 if ($rawCheck -notmatch '(?m)^HoverStyle=') { $allHaveHoverVar = $false; break }
             }
 
@@ -3359,10 +3394,10 @@ function Show-FolderManager([ref]$Data) {
                 $bangList = New-Object System.Collections.Generic.List[string]
                 foreach ($folderName in $folderNames) {
                     $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
-                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^HoverStyle=.*$', "HoverStyle=$chosenHover")
-                    if ($updated -ne $raw) {
-                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
                     }
                     $cfg = "$skinName\Folders\$folderName"
                     $bangList.Add("[!SetVariable HoverStyle `"$chosenHover`" `"$cfg`"]")
@@ -3396,7 +3431,7 @@ function Show-FolderManager([ref]$Data) {
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (!(Test-Path $iniPath)) { $allHaveSelVar = $false; break }
-                $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                $rawCheck = Read-IniText $iniPath
                 if ($rawCheck -notmatch '(?m)^SelectionStyle=' -or $rawCheck -notmatch '(?m)^SelPillTopRGB=') { $allHaveSelVar = $false; break }
             }
 
@@ -3405,10 +3440,10 @@ function Show-FolderManager([ref]$Data) {
                 $bangList = New-Object System.Collections.Generic.List[string]
                 foreach ($folderName in $folderNames) {
                     $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
-                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^SelectionStyle=.*$', "SelectionStyle=$chosenSel")
-                    if ($updated -ne $raw) {
-                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
                     }
                     $cfg = "$skinName\Folders\$folderName"
                     $bangList.Add("[!CommandMeasure MeasureToggle `"ClearSelection()`" `"$cfg`"]")
@@ -3445,10 +3480,10 @@ function Show-FolderManager([ref]$Data) {
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (Test-Path $iniPath) {
-                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^AnimStyle=.*$', "AnimStyle=$chosenAnim")
-                    if ($updated -ne $raw) {
-                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
                     }
                 }
                 $bangList.Add("[!SetVariable AnimStyle `"$chosenAnim`" `"$skinName\Folders\$folderName`"]")
@@ -3498,7 +3533,7 @@ function Show-FolderManager([ref]$Data) {
         foreach ($folderName in $folderNames) {
             $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
             if (!(Test-Path $iniPath)) { return $false }
-            $rawCheck = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+            $rawCheck = Read-IniText $iniPath
             if ($rawCheck -notmatch '(?m)^FolderSizeScale=' -or $rawCheck -notmatch '(?m)^PopupSizeScale=') {
                 return $false
             }
@@ -3538,10 +3573,10 @@ function Show-FolderManager([ref]$Data) {
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (Test-Path $iniPath) {
-                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^FolderSizeScale=.*$', "FolderSizeScale=$fScaleStr")
-                    if ($updated -ne $raw) {
-                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
                     }
                 }
             }
@@ -3631,7 +3666,7 @@ function Show-FolderManager([ref]$Data) {
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (Test-Path $iniPath) {
-                    $raw = [IO.File]::ReadAllText($iniPath, $Utf8NoBom)
+                    $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^FolderAlphaScale=.*$', "FolderAlphaScale=$folderScale")
                     if ($updated -match '(?m)^PopupAlphaScale=') {
                         $updated = [Regex]::Replace($updated, '(?m)^PopupAlphaScale=.*$', "PopupAlphaScale=$popupScale")
@@ -3639,8 +3674,8 @@ function Show-FolderManager([ref]$Data) {
                         $updated = [Regex]::Replace($updated, '(?m)^(FolderAlphaScale=.*)$', "`$1`r`nPopupAlphaScale=$popupScale")
                     }
                     $updated = [Regex]::Replace($updated, '(?m)^PreviewAlpha=.*$', "PreviewAlpha=$prevAlpha")
-                    if ($updated -ne $raw) {
-                        [IO.File]::WriteAllText($iniPath, $updated, $Utf8NoBom)
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
                     }
                 }
             }
@@ -4231,7 +4266,7 @@ function Write-Launcher($Data) {
         $iniFile = Join-Path $dir.FullName "Folder.ini"
         if (Test-Path $iniFile) {
             [void]$existingDirSet.Add($dir.Name)
-            $rawIni = [IO.File]::ReadAllText($iniFile, $Utf8NoBom)
+            $rawIni = Read-IniText $iniFile
             $wx = $null; $wy = $null
             if ($rawIni -match '(?m)^WindowX=(-?\d+)') { $wx = $matches[1] }
             if ($rawIni -match '(?m)^WindowY=(-?\d+)') { $wy = $matches[1] }
@@ -4545,14 +4580,14 @@ function Write-Launcher($Data) {
         $iniTarget = Join-Path $folderDir "Folder.ini"
         $newContent = ($folderLines -join "`r`n") + "`r`n"
         $needsWrite = $true
-        if (Test-Path $iniTarget) {
-            $oldContent = [IO.File]::ReadAllText($iniTarget, $Utf8NoBom)
+        if ((Test-Path $iniTarget) -and (Test-IsUtf16LeBom $iniTarget)) {
+            $oldContent = Read-IniText $iniTarget
             if ($oldContent -eq $newContent) {
                 $needsWrite = $false
             }
         }
         if ($needsWrite) {
-            [IO.File]::WriteAllText($iniTarget, $newContent, $Utf8NoBom)
+            Write-IniText $iniTarget $newContent
             [void]$changedFolders.Add($folderName)
         }
     }
@@ -4819,8 +4854,20 @@ function Sync-FolderSkins($Data = $null) {
     if (Test-Path $stateFile) {
         $previous = @(Get-Content -LiteralPath $stateFile -Encoding UTF8 | Where-Object { $_ })
     }
-    $skinName = Split-Path -Leaf $Root
+    $skinName = Get-RootConfigName
     $current = [string[]](Get-FolderDirectoryNames $Data.folders)
+
+    $needsIniUpgrade = $false
+    foreach ($folderName in $current) {
+        $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+        if (!(Test-Path $iniPath) -or !(Test-IsUtf16LeBom $iniPath)) {
+            $needsIniUpgrade = $true
+            break
+        }
+    }
+    if ($needsIniUpgrade) {
+        [void](Write-Launcher $Data)
+    }
 
     $bangs = New-Object System.Collections.Generic.List[string]
     foreach ($folderName in ($previous | Where-Object { $_ -notin $current })) {
@@ -4831,7 +4878,15 @@ function Sync-FolderSkins($Data = $null) {
             $bangs.Add("[!ActivateConfig `"$skinName\Folders\$folderName`" `"Folder.ini`"]")
         }
     }
-    Invoke-RainmeterBangs $bangs.ToArray()
+    Invoke-RainmeterBangs $bangs.ToArray() -Wait
+    if ($needsIniUpgrade -and !$isHidden -and $current.Length -gt 0) {
+        Start-Sleep -Milliseconds 80
+        $refreshBangs = New-Object System.Collections.Generic.List[string]
+        foreach ($folderName in $current) {
+            $refreshBangs.Add("[!Refresh `"$skinName\Folders\$folderName`"]")
+        }
+        Invoke-RainmeterBangs $refreshBangs.ToArray()
+    }
     [IO.File]::WriteAllLines($stateFile, $current, $Utf8NoBom)
     Sync-LauncherToggleState $isHidden
 }
