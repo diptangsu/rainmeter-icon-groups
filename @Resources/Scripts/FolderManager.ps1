@@ -2473,7 +2473,7 @@ function Show-FolderManager([ref]$Data) {
     # --- Card 5: Grid Layout & Density ---
     $layoutCard = New-Object ModernCard
     $layoutCard.Location = New-Object Drawing.Point(0, 686)
-    $layoutCard.Size = New-Object Drawing.Size(680, 96)
+    $layoutCard.Size = New-Object Drawing.Size(680, 148)
     $layoutCard.CornerRadius = 10
 
     $layoutCardTitle = New-Object Windows.Forms.Label
@@ -2482,9 +2482,25 @@ function Show-FolderManager([ref]$Data) {
     $layoutCardTitle.Size = New-Object Drawing.Size(260, 20)
     $layoutCardTitle.Font = $fontSection
 
+    $layoutModeDefs = @(
+        @{ Id = "Paginated"; Name = "Paginated Grid"; Sub = "Fixed 3x3 / 4x4 / 5x5 pages" },
+        @{ Id = "Free";      Name = "Free Layout";    Sub = "Display all shortcuts at once" }
+    )
+    $layoutModeButtons = New-Object System.Collections.Generic.List[ModernButton]
+    foreach ($lmDef in $layoutModeDefs) {
+        $mb = New-Object ModernButton
+        $mb.Text = $lmDef.Name
+        $mb.Subtitle = $lmDef.Sub
+        $mb.Tag = $lmDef.Id
+        $mb.CornerRadius = 7
+        $mb.Font = $fontBtn
+        [void]$layoutModeButtons.Add($mb)
+        $layoutCard.Controls.Add($mb)
+    }
+
     $colsLabel = New-Object Windows.Forms.Label
     $colsLabel.Text = "Grid"
-    $colsLabel.Location = New-Object Drawing.Point(16, 48)
+    $colsLabel.Location = New-Object Drawing.Point(16, 102)
     $colsLabel.Size = New-Object Drawing.Size(60, 22)
     $colsLabel.Font = $fontCaption
     $colsLabel.TextAlign = "MiddleLeft"
@@ -2495,7 +2511,7 @@ function Show-FolderManager([ref]$Data) {
         $cb = New-Object ModernButton
         $cb.Text = "${cVal}x${cVal}"
         $cb.Tag = $cVal
-        $cb.Location = New-Object Drawing.Point($cx, 44)
+        $cb.Location = New-Object Drawing.Point($cx, 98)
         $cb.Size = New-Object Drawing.Size(72, 32)
         $cb.CornerRadius = 7
         $cb.Font = $fontBtn
@@ -2506,12 +2522,12 @@ function Show-FolderManager([ref]$Data) {
     }
 
     $layoutDivider = New-Object Windows.Forms.Panel
-    $layoutDivider.Location = New-Object Drawing.Point(326, 46)
+    $layoutDivider.Location = New-Object Drawing.Point(326, 100)
     $layoutDivider.Size = New-Object Drawing.Size(1, 28)
 
     $densityLabel = New-Object Windows.Forms.Label
     $densityLabel.Text = "Spacing"
-    $densityLabel.Location = New-Object Drawing.Point(344, 48)
+    $densityLabel.Location = New-Object Drawing.Point(344, 102)
     $densityLabel.Size = New-Object Drawing.Size(56, 22)
     $densityLabel.Font = $fontCaption
     $densityLabel.TextAlign = "MiddleLeft"
@@ -2522,7 +2538,7 @@ function Show-FolderManager([ref]$Data) {
         $db = New-Object ModernButton
         $db.Text = $dVal
         $db.Tag = $dVal
-        $db.Location = New-Object Drawing.Point($dx, 44)
+        $db.Location = New-Object Drawing.Point($dx, 98)
         $db.Size = New-Object Drawing.Size(92, 32)
         $db.CornerRadius = 7
         $db.Font = $fontBtn
@@ -2535,7 +2551,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 6: Icon & Popup Size ---
     $sizeCard = New-Object ModernCard
-    $sizeCard.Location = New-Object Drawing.Point(0, 794)
+    $sizeCard.Location = New-Object Drawing.Point(0, 846)
     $sizeCard.Size = New-Object Drawing.Size(680, 138)
     $sizeCard.CornerRadius = 10
 
@@ -2597,7 +2613,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 7: Liquid Glass Opacity ---
     $opacityCard = New-Object ModernCard
-    $opacityCard.Location = New-Object Drawing.Point(0, 944)
+    $opacityCard.Location = New-Object Drawing.Point(0, 996)
     $opacityCard.Size = New-Object Drawing.Size(680, 178)
     $opacityCard.CornerRadius = 10
 
@@ -2695,6 +2711,10 @@ function Show-FolderManager([ref]$Data) {
         for ($sIdx = 0; $sIdx -lt $styleButtons.Count; $sIdx++) {
             $styleButtons[$sIdx].Location = New-Object Drawing.Point(($padX + ($sIdx * ($styleTileW + $gapX))), 42)
             $styleButtons[$sIdx].Size = New-Object Drawing.Size($styleTileW, 42)
+        }
+        for ($mIdx = 0; $mIdx -lt $layoutModeButtons.Count; $mIdx++) {
+            $layoutModeButtons[$mIdx].Location = New-Object Drawing.Point(($padX + ($mIdx * ($styleTileW + $gapX))), 42)
+            $layoutModeButtons[$mIdx].Size = New-Object Drawing.Size($styleTileW, 42)
         }
 
         $tileW = [Math]::Floor(($availW - ($padX * 2) - ($gapX * 2)) / 3)
@@ -2906,6 +2926,7 @@ function Show-FolderManager([ref]$Data) {
         foreach ($hb in $hoverButtons) { Style-Btn $hb $t "Segment" $t.Card }
         foreach ($slb in $selButtons) { Style-Btn $slb $t "Segment" $t.Card }
         foreach ($ab in $animButtons) { Style-Btn $ab $t "Segment" $t.Card }
+        foreach ($mb in $layoutModeButtons) { Style-Btn $mb $t "Segment" $t.Card }
         foreach ($cb in $colButtons) { Style-Btn $cb $t "Segment" $t.Card }
         foreach ($db in $densityButtons) { Style-Btn $db $t "Segment" $t.Card }
         Style-Btn $resetSizeBtn $t "Secondary" $t.Card
@@ -3169,9 +3190,30 @@ function Show-FolderManager([ref]$Data) {
             $ab.IsActive = ([string]$ab.Tag -eq $curAnim)
         }
 
+        $curLayoutMode = if ($Data.Value.PSObject.Properties['gridLayoutMode'] -and $Data.Value.gridLayoutMode) { [string]$Data.Value.gridLayoutMode } else { "Paginated" }
+        if ($curLayoutMode -notin @("Paginated", "Free")) { $curLayoutMode = "Paginated" }
+        foreach ($mb in $layoutModeButtons) {
+            $mb.IsActive = ([string]$mb.Tag -eq $curLayoutMode)
+        }
+
+        $isFreeLayout = ($curLayoutMode -eq "Free")
+        $colsLabel.Text = if ($isFreeLayout) { "Columns" } else { "Grid" }
+
         $curCols = if ($Data.Value.PSObject.Properties['gridColumns'] -and $null -ne $Data.Value.gridColumns) { [int]$Data.Value.gridColumns } else { 4 }
         foreach ($cb in $colButtons) {
-            $cb.IsActive = ([int]$cb.Tag -eq $curCols)
+            $cNum = [int]$cb.Tag
+            $nextTxt = if ($isFreeLayout) { "$cNum Cols" } else { "${cNum}x${cNum}" }
+            if ($cb.Text -ne $nextTxt) {
+                $cb.Text = $nextTxt
+                $cb.Invalidate()
+            }
+            $tipTxt = if ($isFreeLayout) {
+                "$cNum columns (shows all shortcuts in free layout)"
+            } else {
+                "${cNum}x${cNum} grid (paginates beyond $($cNum * $cNum) shortcuts)"
+            }
+            $uiToolTip.SetToolTip($cb, $tipTxt)
+            $cb.IsActive = ($cNum -eq $curCols)
         }
 
         $curDensity = if ($Data.Value.PSObject.Properties['gridDensity'] -and $Data.Value.gridDensity) { [string]$Data.Value.gridDensity } else { "Standard" }
@@ -4044,6 +4086,28 @@ function Show-FolderManager([ref]$Data) {
         })
     }
 
+    foreach ($mb in $layoutModeButtons) {
+        $mb.Add_Click({
+            param($sender, $e)
+            $chosenMode = [string]$sender.Tag
+            if ($chosenMode -notin @("Paginated", "Free")) { return }
+            $curMode = if ($Data.Value.PSObject.Properties['gridLayoutMode'] -and $Data.Value.gridLayoutMode) { [string]$Data.Value.gridLayoutMode } else { "Paginated" }
+            if ($curMode -eq $chosenMode) { return }
+
+            if ($Data.Value.PSObject.Properties['gridLayoutMode']) { $Data.Value.gridLayoutMode = $chosenMode }
+            else { $Data.Value | Add-Member -NotePropertyName "gridLayoutMode" -NotePropertyValue $chosenMode -Force }
+
+            Commit-ManagerChanges
+            Sync-AppearanceSelections
+            if ($chosenMode -eq "Free") {
+                $statusLabel.Text = "Switched to Free Layout (all shortcuts displayed without pagination)."
+            } else {
+                $curCols = if ($Data.Value.PSObject.Properties['gridColumns'] -and $null -ne $Data.Value.gridColumns) { [int]$Data.Value.gridColumns } else { 4 }
+                $statusLabel.Text = "Switched to Paginated Grid (${curCols}x${curCols}, $($curCols * $curCols) per page)."
+            }
+        })
+    }
+
     foreach ($cb in $colButtons) {
         $cb.Add_Click({
             param($sender, $e)
@@ -4055,7 +4119,12 @@ function Show-FolderManager([ref]$Data) {
 
             Commit-ManagerChanges
             Sync-AppearanceSelections
-            $statusLabel.Text = "Updated popup grid to ${chosenCols}x${chosenCols} ($($chosenCols * $chosenCols) per page)."
+            $curMode = if ($Data.Value.PSObject.Properties['gridLayoutMode'] -and $Data.Value.gridLayoutMode) { [string]$Data.Value.gridLayoutMode } else { "Paginated" }
+            if ($curMode -eq "Free") {
+                $statusLabel.Text = "Updated popup layout to $chosenCols columns (Free Layout)."
+            } else {
+                $statusLabel.Text = "Updated popup grid to ${chosenCols}x${chosenCols} ($($chosenCols * $chosenCols) per page)."
+            }
         })
     }
 
@@ -4600,6 +4669,9 @@ function Load-Data {
     if (!$data.PSObject.Properties['gridDensity'] -or [string]::IsNullOrWhiteSpace($data.gridDensity)) {
         $data | Add-Member -NotePropertyName "gridDensity" -NotePropertyValue "Standard" -Force
     }
+    if (!$data.PSObject.Properties['gridLayoutMode'] -or [string]::IsNullOrWhiteSpace($data.gridLayoutMode)) {
+        $data | Add-Member -NotePropertyName "gridLayoutMode" -NotePropertyValue "Paginated" -Force
+    }
     if (!$data.PSObject.Properties['folderStyle'] -or [string]::IsNullOrWhiteSpace($data.folderStyle)) {
         $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue "Squircle" -Force
     }
@@ -4856,6 +4928,10 @@ function Write-Launcher($Data) {
     $appCols = if ($Data.PSObject.Properties['gridColumns'] -and $null -ne $Data.gridColumns) { [int]$Data.gridColumns } else { 4 }
     if ($appCols -notin @(3, 4, 5)) { $appCols = 4 }
 
+    $gridLayoutMode = if ($Data.PSObject.Properties['gridLayoutMode'] -and $Data.gridLayoutMode) { [string]$Data.gridLayoutMode } else { "Paginated" }
+    if ($gridLayoutMode -notin @("Paginated", "Free")) { $gridLayoutMode = "Paginated" }
+    $gridPagination = if ($gridLayoutMode -eq "Free") { 0 } else { 1 }
+
     $density = if ($Data.PSObject.Properties['gridDensity'] -and $Data.gridDensity) { [string]$Data.gridDensity } else { "Standard" }
     $isCompact = ($density -eq "Compact")
     if ($isCompact) {
@@ -4962,9 +5038,14 @@ function Write-Launcher($Data) {
         }
 
         $apps = @($folder.shortcuts)
-        $appMaxRows = $appCols
         $totalRows = [Math]::Max(1, [Math]::Ceiling([Math]::Max(1, $apps.Count) / $appCols))
-        $rows = [Math]::Min($appMaxRows, $totalRows)
+        if ($gridPagination -eq 1) {
+            $appMaxRows = $appCols
+            $rows = [Math]::Min($appMaxRows, $totalRows)
+        } else {
+            $appMaxRows = 0
+            $rows = $totalRows
+        }
         $panelW = (2 * $padX) + ($appCols * $cellW)
         $panelH = $padY + ($rows * $cellH) + $bottomPad
 
@@ -4982,6 +5063,7 @@ function Write-Launcher($Data) {
         $folderLines.Add("PanelHeight=$panelH")
         $folderLines.Add("GridCols=$appCols")
         $folderLines.Add("GridRows=$appMaxRows")
+        $folderLines.Add("GridPagination=$gridPagination")
         $folderLines.Add("CellW=$cellW")
         $folderLines.Add("CellH=$cellH")
         $folderLines.Add("PadX=$padX")
@@ -5195,8 +5277,10 @@ function Write-Launcher($Data) {
             } else {
                 $folderLines.Add('LeftMouseDoubleClickAction=["' + $path + '"][!CommandMeasure MeasureToggle "OnAppLaunched(' + $j + ')"]')
             }
-            $folderLines.Add('MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]')
-            $folderLines.Add('MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]')
+            if ($gridPagination -eq 1) {
+                $folderLines.Add('MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]')
+                $folderLines.Add('MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]')
+            }
             $folderLines.Add("")
         }
 

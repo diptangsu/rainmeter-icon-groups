@@ -163,7 +163,14 @@ function Initialize()
 
     -- Cache static grid layout metrics once per skin load/refresh
     cachedCols = tonumber(SKIN:GetVariable('GridCols')) or 4
-    cachedMaxRows = tonumber(SKIN:GetVariable('GridRows')) or cachedCols
+    local gridPagVar = tonumber(SKIN:GetVariable('GridPagination'))
+    cachedPaginationEnabled = (gridPagVar == nil) or (gridPagVar ~= 0)
+    local gridRowsVar = tonumber(SKIN:GetVariable('GridRows'))
+    if gridRowsVar ~= nil and gridRowsVar > 0 then
+        cachedMaxRows = gridRowsVar
+    else
+        cachedMaxRows = cachedCols
+    end
     cachedCellW = tonumber(SKIN:GetVariable('CellW')) or 104
     cachedCellH = tonumber(SKIN:GetVariable('CellH')) or 98
     cachedPadX = tonumber(SKIN:GetVariable('PadX')) or 16
@@ -1289,35 +1296,57 @@ function OpenPanel()
     local marginT = baseMargin + (seamT and seamGuard or 0)
     local marginB = baseMargin + (seamB and seamGuard or 0)
 
-    -- Paginate whenever shortcuts exceed the configured NxN frame (3x3, 4x4, 5x5) or monitor work-area height
+    -- Resolve layout mode: Paginated Grid (3x3 / 4x4 / 5x5 + monitor height cap) vs Free Layout (show all shortcuts)
+    local gridPagVar = tonumber(SKIN:GetVariable('GridPagination'))
+    local paginationEnabled = (gridPagVar ~= nil) and (gridPagVar ~= 0) or (gridPagVar == nil and cachedPaginationEnabled)
+
     local ps = cachedPopupScale or 1.0
     local pagerBarW = max(96, floor(116 * ps + 0.5))
     local pagerBarH = max(20, floor(24 * ps + 0.5))
     local pagerBarR = floor(pagerBarH / 2 + 0.5)
     local pagerH = pagerBarH + max(6, floor(8 * ps + 0.5))
     local totalRows = max(1, ceil(max(1, cachedAppCount) / cachedCols))
-    local frameMaxRows = max(1, cachedMaxRows or cachedCols)
-    local frameRows = min(totalRows, frameMaxRows)
-    local framePanelH = cachedPadY + (frameRows * cachedCellH) + cachedBottomPad
-    local baseOverL, baseOverR, baseOverT, baseOverB = GetAnimationOverhang(cachedStyle, cachedPanelW, framePanelH)
-    local availLocalH = floor((activeMon.wh - marginT - marginB) / effScaleY) - baseOverT - baseOverB - 4
+    local fullPanelH = cachedPadY + (totalRows * cachedCellH) + cachedBottomPad
     local pagerY = 0
 
-    local exceedsFrame = (cachedAppCount > (cachedCols * frameMaxRows))
-    local exceedsMonitor = (framePanelH > availLocalH and cachedAppCount > cachedCols)
+    if not paginationEnabled then
+        -- Free Layout: display every shortcut without pagination or pager bar
+        rowsPerPage = totalRows
+        itemsPerPage = max(1, cachedAppCount)
+        totalPages = 1
+        currentPage = 0
+        cachedPanelH = fullPanelH
+        isPaginated = false
+    else
+        local frameMaxRows = max(1, cachedMaxRows or cachedCols)
+        local frameRows = min(totalRows, frameMaxRows)
+        local framePanelH = cachedPadY + (frameRows * cachedCellH) + cachedBottomPad
+        local baseOverL, baseOverR, baseOverT, baseOverB = GetAnimationOverhang(cachedStyle, cachedPanelW, framePanelH)
+        local availLocalH = floor((activeMon.wh - marginT - marginB) / effScaleY) - baseOverT - baseOverB - 4
 
-    if exceedsFrame or exceedsMonitor then
-        local monitorMaxRows = max(1, floor((availLocalH - cachedPadY - cachedBottomPad - pagerH) / cachedCellH))
-        local pageRows = min(frameMaxRows, monitorMaxRows)
-        if pageRows < totalRows then
-            rowsPerPage = pageRows
-            itemsPerPage = rowsPerPage * cachedCols
-            totalPages = max(1, ceil(cachedAppCount / itemsPerPage))
-            currentPage = 0
-            local bottomGap = max(8, floor(cachedBottomPad * 0.6))
-            cachedPanelH = cachedPadY + (rowsPerPage * cachedCellH) + pagerH + bottomGap
-            pagerY = cachedPadY + (rowsPerPage * cachedCellH) + floor(pagerH * 0.5)
-            isPaginated = true
+        local exceedsFrame = (cachedAppCount > (cachedCols * frameMaxRows))
+        local exceedsMonitor = (framePanelH > availLocalH and cachedAppCount > cachedCols)
+
+        if exceedsFrame or exceedsMonitor then
+            local monitorMaxRows = max(1, floor((availLocalH - cachedPadY - cachedBottomPad - pagerH) / cachedCellH))
+            local pageRows = min(frameMaxRows, monitorMaxRows)
+            if pageRows < totalRows then
+                rowsPerPage = pageRows
+                itemsPerPage = rowsPerPage * cachedCols
+                totalPages = max(1, ceil(cachedAppCount / itemsPerPage))
+                currentPage = 0
+                local bottomGap = max(8, floor(cachedBottomPad * 0.6))
+                cachedPanelH = cachedPadY + (rowsPerPage * cachedCellH) + pagerH + bottomGap
+                pagerY = cachedPadY + (rowsPerPage * cachedCellH) + floor(pagerH * 0.5)
+                isPaginated = true
+            else
+                rowsPerPage = totalRows
+                itemsPerPage = max(1, cachedAppCount)
+                totalPages = 1
+                currentPage = 0
+                cachedPanelH = framePanelH
+                isPaginated = false
+            end
         else
             rowsPerPage = totalRows
             itemsPerPage = max(1, cachedAppCount)
@@ -1326,13 +1355,6 @@ function OpenPanel()
             cachedPanelH = framePanelH
             isPaginated = false
         end
-    else
-        rowsPerPage = totalRows
-        itemsPerPage = max(1, cachedAppCount)
-        totalPages = 1
-        currentPage = 0
-        cachedPanelH = framePanelH
-        isPaginated = false
     end
 
     local overL, overR, overT, overB = GetAnimationOverhang(cachedStyle, cachedPanelW, cachedPanelH)
