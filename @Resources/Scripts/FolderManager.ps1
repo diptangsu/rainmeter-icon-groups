@@ -2847,7 +2847,7 @@ function Show-FolderManager([ref]$Data) {
         $sync = Write-Launcher $Data.Value
 
         if ($hasLiveTintVars -and $folderDirName) {
-            $skinName = Split-Path -Leaf $Root
+            $skinName = Get-RootConfigName
             $cfg = "$skinName\Folders\$folderDirName"
             $palette = Get-FolderTintPalette $norm
             $bangs = New-Object System.Collections.Generic.List[string]
@@ -3394,7 +3394,7 @@ function Show-FolderManager([ref]$Data) {
             else { $Data.Value | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $chosenStyle -Force }
 
             $showDeckVal = if ($chosenStyle -eq "StackedDeck") { "1" } else { "0" }
-            $skinName = Split-Path -Leaf $Root
+            $skinName = Get-RootConfigName
             $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
 
             $allHaveLiveVar = ($folderNames.Count -gt 0)
@@ -3445,7 +3445,7 @@ function Show-FolderManager([ref]$Data) {
             if ($Data.Value.PSObject.Properties['hoverStyle']) { $Data.Value.hoverStyle = $chosenHover }
             else { $Data.Value | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue $chosenHover -Force }
 
-            $skinName = Split-Path -Leaf $Root
+            $skinName = Get-RootConfigName
             $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
 
             $allHaveHoverVar = ($folderNames.Count -gt 0)
@@ -3491,7 +3491,7 @@ function Show-FolderManager([ref]$Data) {
             if ($Data.Value.PSObject.Properties['selectionStyle']) { $Data.Value.selectionStyle = $chosenSel }
             else { $Data.Value | Add-Member -NotePropertyName "selectionStyle" -NotePropertyValue $chosenSel -Force }
 
-            $skinName = Split-Path -Leaf $Root
+            $skinName = Get-RootConfigName
             $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
 
             $allHaveSelVar = ($folderNames.Count -gt 0)
@@ -3540,7 +3540,7 @@ function Show-FolderManager([ref]$Data) {
 
             Save-Data $Data.Value
 
-            $skinName = Split-Path -Leaf $Root
+            $skinName = Get-RootConfigName
             $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
             $bangList = New-Object System.Collections.Generic.List[string]
 
@@ -3628,7 +3628,7 @@ function Show-FolderManager([ref]$Data) {
         }
 
         $fScaleStr = [Math]::Round($fSize / 100.0, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-        $skinName = Split-Path -Leaf $Root
+        $skinName = Get-RootConfigName
         $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
         $bangList = New-Object System.Collections.Generic.List[string]
 
@@ -3720,7 +3720,7 @@ function Show-FolderManager([ref]$Data) {
         $popupScale = [Math]::Round($popOp / 100.0, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture)
         $prevAlpha = [int][Math]::Round(255 * ($pOp / 100.0))
 
-        $skinName = Split-Path -Leaf $Root
+        $skinName = Get-RootConfigName
         $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
         $bangList = New-Object System.Collections.Generic.List[string]
 
@@ -4819,30 +4819,44 @@ function Refresh-Skin {
     }
 }
 
+$script:cachedRootConfigName = $null
+
 function Get-RootConfigName {
-    if (![string]::IsNullOrWhiteSpace($LauncherConfig)) {
-        return $LauncherConfig.Trim().TrimEnd('\')
+    if (![string]::IsNullOrWhiteSpace($script:cachedRootConfigName)) {
+        return $script:cachedRootConfigName
     }
-    try {
-        $rmIni = Get-RainmeterIniPath
-        if (![string]::IsNullOrWhiteSpace($rmIni)) {
-            $rmText = Read-IniText $rmIni
-            if ($rmText -match '(?m)^SkinPath=([^\r\n]+)') {
-                $skinRoot = $matches[1].Trim().TrimEnd('\', '/')
-                if (![string]::IsNullOrWhiteSpace($skinRoot) -and $Root.StartsWith($skinRoot + "\", [StringComparison]::OrdinalIgnoreCase)) {
-                    $rel = $Root.Substring($skinRoot.Length + 1).Trim('\', '/')
-                    if (![string]::IsNullOrWhiteSpace($rel)) { return $rel }
+    $resolved = ""
+    if (![string]::IsNullOrWhiteSpace($LauncherConfig)) {
+        $resolved = $LauncherConfig.Trim().TrimEnd('\', '/')
+    }
+    if ([string]::IsNullOrWhiteSpace($resolved)) {
+        try {
+            $rmIni = Get-RainmeterIniPath
+            if (![string]::IsNullOrWhiteSpace($rmIni)) {
+                $rmText = Read-IniText $rmIni
+                if ($rmText -match '(?m)^SkinPath=([^\r\n]+)') {
+                    $skinRoot = $matches[1].Trim().TrimEnd('\', '/')
+                    if (![string]::IsNullOrWhiteSpace($skinRoot) -and $Root.StartsWith($skinRoot + "\", [StringComparison]::OrdinalIgnoreCase)) {
+                        $rel = $Root.Substring($skinRoot.Length + 1).Trim('\', '/')
+                        if (![string]::IsNullOrWhiteSpace($rel)) { $resolved = $rel }
+                    }
                 }
             }
-        }
-        $skinsMarker = "\Skins\"
-        $idx = $Root.LastIndexOf($skinsMarker, [StringComparison]::OrdinalIgnoreCase)
-        if ($idx -ge 0) {
-            $rel = $Root.Substring($idx + $skinsMarker.Length).Trim('\', '/')
-            if (![string]::IsNullOrWhiteSpace($rel)) { return $rel }
-        }
-    } catch {}
-    return (Split-Path -Leaf $Root)
+            if ([string]::IsNullOrWhiteSpace($resolved)) {
+                $skinsMarker = "\Skins\"
+                $idx = $Root.LastIndexOf($skinsMarker, [StringComparison]::OrdinalIgnoreCase)
+                if ($idx -ge 0) {
+                    $rel = $Root.Substring($idx + $skinsMarker.Length).Trim('\', '/')
+                    if (![string]::IsNullOrWhiteSpace($rel)) { $resolved = $rel }
+                }
+            }
+        } catch {}
+    }
+    if ([string]::IsNullOrWhiteSpace($resolved)) {
+        $resolved = Split-Path -Leaf $Root
+    }
+    $script:cachedRootConfigName = $resolved
+    return $resolved
 }
 
 function Get-LauncherToggleBangs([bool]$IsHidden, [string]$ConfigName = "") {
