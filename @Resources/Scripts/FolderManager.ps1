@@ -933,6 +933,7 @@ function Remove-OrphanedIcons($Data, [string[]]$ExistingIconPaths = $null) {
 if (-not ([System.Management.Automation.PSTypeName]'ModernSlider').Type) {
     Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @"
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -983,10 +984,326 @@ public static class ModernWin32 {
     }
 }
 
+public class ListViewDropTarget {
+    public bool IsValid { get; set; }
+    public bool IsNoOp { get; set; }
+    public int InsertSlot { get; set; }
+    public int FinalIndex { get; set; }
+    public int TargetItemIndex { get; set; }
+    public bool InsertAfter { get; set; }
+    public Rectangle BarRect { get; set; }
+}
+
 public class ModernListView : ListView {
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private const int WM_PAINT = 0x000F;
+    private const int WM_HSCROLL = 0x0114;
+    private const int WM_VSCROLL = 0x0115;
+    private const int WM_MOUSEWHEEL = 0x020A;
+    private const int SB_LINEUP = 0;
+    private const int SB_LINEDOWN = 1;
+
+    private int _dropInsertSlot = -1;
+    private int _dragSourceIndex = -1;
+    private Rectangle _dropBarRect = Rectangle.Empty;
+    private long _lastAutoScrollTick = 0;
+
+    public Color DropIndicatorColor { get; set; }
+
     public ModernListView() {
         this.DoubleBuffered = true;
         this.SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.EnableNotifyMessage, true);
+        this.DropIndicatorColor = Color.FromArgb(59, 130, 246);
+    }
+
+    public ListViewDropTarget ComputeDropTarget(Point clientPt, int sourceIndex) {
+        ListViewDropTarget res = new ListViewDropTarget();
+        res.IsValid = false;
+        res.IsNoOp = false;
+        res.InsertSlot = -1;
+        res.FinalIndex = -1;
+        res.TargetItemIndex = -1;
+        res.InsertAfter = false;
+        res.BarRect = Rectangle.Empty;
+
+        int count = this.Items.Count;
+        if (count <= 0) return res;
+
+        // Partition items into visual rows (items in LargeIcon/AutoArrange flow left-to-right, top-to-bottom)
+        List<int> rowStarts = new List<int>();
+        List<int> rowEnds = new List<int>();
+        List<int> rowTops = new List<int>();
+        List<int> rowBottoms = new List<int>();
+
+        int curStart = 0;
+        Rectangle firstB = this.Items[0].Bounds;
+        int curTop = firstB.Top;
+        int curBottom = firstB.Bottom;
+
+        for (int i = 1; i < count; i++) {
+            Rectangle b = this.Items[i].Bounds;
+            int rowH = Math.Max(24, curBottom - curTop);
+            if (Math.Abs(b.Top - curTop) > rowH / 2) {
+                rowStarts.Add(curStart);
+                rowEnds.Add(i - 1);
+                rowTops.Add(curTop);
+                rowBottoms.Add(curBottom);
+                curStart = i;
+                curTop = b.Top;
+                curBottom = b.Bottom;
+            } else {
+                if (b.Top < curTop) curTop = b.Top;
+                if (b.Bottom > curBottom) curBottom = b.Bottom;
+            }
+        }
+        rowStarts.Add(curStart);
+        rowEnds.Add(count - 1);
+        rowTops.Add(curTop);
+        rowBottoms.Add(curBottom);
+
+        int rowCount = rowStarts.Count;
+        int insertSlot = count;
+        int targetItemIndex = count - 1;
+        bool insertAfter = true;
+        Rectangle barRect = Rectangle.Empty;
+
+        // Dropping well below the last row always appends to the end
+        if (clientPt.Y > rowBottoms[rowCount - 1] + 18) {
+            Rectangle lastB = this.Items[count - 1].Bounds;
+            Rectangle lastIcon = this.Items[count - 1].GetBounds(ItemBoundsPortion.Icon);
+            int barX = Math.Min(Math.Max(4, this.ClientSize.Width - 6), lastB.Right + 4);
+            int top = (lastIcon.Height > 0 ? lastIcon.Top : lastB.Top) - 2;
+            int h = Math.Max(44, Math.Min(Math.Max(44, lastB.Height - 4), 68));
+            barRect = new Rectangle(barX - 2, Math.Max(2, top), 4, h);
+        } else {
+            // Find the visual row containing or nearest vertically to clientPt.Y
+            int chosenRow = rowCount - 1;
+            if (clientPt.Y <= rowTops[0]) {
+                chosenRow = 0;
+            } else if (clientPt.Y >= rowBottoms[rowCount - 1]) {
+                chosenRow = rowCount - 1;
+            } else {
+                int bestDist = int.MaxValue;
+                for (int r = 0; r < rowCount; r++) {
+                    if (clientPt.Y >= rowTops[r] && clientPt.Y <= rowBottoms[r]) {
+                        chosenRow = r;
+                        break;
+                    }
+                    int midY = (rowTops[r] + rowBottoms[r]) / 2;
+                    int dist = Math.Abs(clientPt.Y - midY);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        chosenRow = r;
+                    }
+                }
+            }
+
+            int rStart = rowStarts[chosenRow];
+            int rEnd = rowEnds[chosenRow];
+            bool placed = false;
+
+            for (int k = rStart; k <= rEnd; k++) {
+                Rectangle b = this.Items[k].Bounds;
+                Rectangle iconB = this.Items[k].GetBounds(ItemBoundsPortion.Icon);
+                int midX = (iconB.Width > 0) ? (iconB.Left + iconB.Width / 2) : (b.Left + b.Width / 2);
+                if (clientPt.X < midX) {
+                    insertSlot = k;
+                    targetItemIndex = k;
+                    insertAfter = false;
+                    int barX;
+                    if (k == rStart) {
+                        barX = Math.Max(4, b.Left - 4);
+                    } else {
+                        Rectangle prevB = this.Items[k - 1].Bounds;
+                        barX = (prevB.Right + b.Left) / 2;
+                    }
+                    int top = (iconB.Height > 0 ? iconB.Top : b.Top) - 2;
+                    int h = Math.Max(44, Math.Min(Math.Max(44, b.Height - 4), 68));
+                    barRect = new Rectangle(barX - 2, Math.Max(2, top), 4, h);
+                    placed = true;
+                    break;
+                }
+            }
+
+            if (!placed) {
+                insertSlot = rEnd + 1;
+                targetItemIndex = rEnd;
+                insertAfter = true;
+                Rectangle lastB = this.Items[rEnd].Bounds;
+                Rectangle lastIcon = this.Items[rEnd].GetBounds(ItemBoundsPortion.Icon);
+                int barX = Math.Min(Math.Max(4, this.ClientSize.Width - 6), lastB.Right + 4);
+                int top = (lastIcon.Height > 0 ? lastIcon.Top : lastB.Top) - 2;
+                int h = Math.Max(44, Math.Min(Math.Max(44, lastB.Height - 4), 68));
+                barRect = new Rectangle(barX - 2, Math.Max(2, top), 4, h);
+            }
+        }
+
+        int finalIdx = insertSlot;
+        if (sourceIndex >= 0 && insertSlot > sourceIndex) {
+            finalIdx = insertSlot - 1;
+        }
+        if (finalIdx < 0) finalIdx = 0;
+        if (finalIdx >= count) finalIdx = count - 1;
+
+        bool isNoOp = (sourceIndex >= 0 && (insertSlot == sourceIndex || insertSlot == sourceIndex + 1));
+
+        res.IsValid = true;
+        res.IsNoOp = isNoOp;
+        res.InsertSlot = insertSlot;
+        res.FinalIndex = finalIdx;
+        res.TargetItemIndex = targetItemIndex;
+        res.InsertAfter = insertAfter;
+        res.BarRect = barRect;
+        return res;
+    }
+
+    public void SetDragSource(int sourceIndex) {
+        if (!this.IsHandleCreated || this.IsDisposed) {
+            _dragSourceIndex = sourceIndex;
+            return;
+        }
+        if (_dragSourceIndex == sourceIndex) return;
+        int oldSource = _dragSourceIndex;
+        _dragSourceIndex = sourceIndex;
+        if (oldSource >= 0 && oldSource < this.Items.Count) {
+            this.Invalidate(Rectangle.Inflate(this.Items[oldSource].Bounds, 4, 4));
+        }
+        if (_dragSourceIndex >= 0 && _dragSourceIndex < this.Items.Count) {
+            this.Invalidate(Rectangle.Inflate(this.Items[_dragSourceIndex].Bounds, 4, 4));
+        }
+        this.Update();
+    }
+
+    public void SetDropIndicator(int insertSlot, Rectangle barRect, int sourceIndex) {
+        if (!this.IsHandleCreated || this.IsDisposed) return;
+        bool sameBar = (_dropInsertSlot == insertSlot && _dropBarRect == barRect);
+        bool sameSrc = (_dragSourceIndex == sourceIndex);
+        if (sameBar && sameSrc) return;
+
+        Rectangle oldBar = _dropBarRect;
+        int oldSrc = _dragSourceIndex;
+        _dropInsertSlot = insertSlot;
+        _dropBarRect = barRect;
+        _dragSourceIndex = sourceIndex;
+
+        if (!oldBar.IsEmpty) {
+            this.Invalidate(Rectangle.Inflate(oldBar, 10, 10));
+        }
+        if (!_dropBarRect.IsEmpty) {
+            this.Invalidate(Rectangle.Inflate(_dropBarRect, 10, 10));
+        }
+        if (!sameSrc) {
+            if (oldSrc >= 0 && oldSrc < this.Items.Count) {
+                this.Invalidate(Rectangle.Inflate(this.Items[oldSrc].Bounds, 4, 4));
+            }
+            if (_dragSourceIndex >= 0 && _dragSourceIndex < this.Items.Count) {
+                this.Invalidate(Rectangle.Inflate(this.Items[_dragSourceIndex].Bounds, 4, 4));
+            }
+        }
+        this.Update();
+    }
+
+    public void ClearDropIndicator() {
+        if (_dropInsertSlot == -1 && _dropBarRect.IsEmpty) return;
+        Rectangle oldBar = _dropBarRect;
+        _dropInsertSlot = -1;
+        _dropBarRect = Rectangle.Empty;
+        if (this.IsHandleCreated && !this.IsDisposed && !oldBar.IsEmpty) {
+            this.Invalidate(Rectangle.Inflate(oldBar, 10, 10));
+            this.Update();
+        }
+    }
+
+    public void ClearDragState() {
+        Rectangle oldBar = _dropBarRect;
+        int oldSrc = _dragSourceIndex;
+        bool hadAny = (_dropInsertSlot != -1 || !_dropBarRect.IsEmpty || _dragSourceIndex != -1);
+        _dropInsertSlot = -1;
+        _dragSourceIndex = -1;
+        _dropBarRect = Rectangle.Empty;
+        if (hadAny && this.IsHandleCreated && !this.IsDisposed) {
+            if (!oldBar.IsEmpty) {
+                this.Invalidate(Rectangle.Inflate(oldBar, 10, 10));
+            }
+            if (oldSrc >= 0 && oldSrc < this.Items.Count) {
+                this.Invalidate(Rectangle.Inflate(this.Items[oldSrc].Bounds, 4, 4));
+            }
+            this.Update();
+        }
+    }
+
+    public void AutoScrollForDrag(Point clientPt) {
+        if (!this.IsHandleCreated || this.IsDisposed) return;
+        int edgeZone = 30;
+        int dir = 0;
+        if (clientPt.Y < edgeZone) dir = -1;
+        else if (clientPt.Y > this.ClientSize.Height - edgeZone) dir = 1;
+        if (dir == 0) return;
+
+        long now = Environment.TickCount;
+        if (Math.Abs(now - _lastAutoScrollTick) < 85) return;
+        _lastAutoScrollTick = now;
+
+        SendMessage(this.Handle, WM_VSCROLL, new IntPtr(dir < 0 ? SB_LINEUP : SB_LINEDOWN), IntPtr.Zero);
+    }
+
+    protected override void WndProc(ref Message m) {
+        base.WndProc(ref m);
+        if ((m.Msg == WM_VSCROLL || m.Msg == WM_HSCROLL || m.Msg == WM_MOUSEWHEEL) &&
+            (_dropInsertSlot >= 0 || _dragSourceIndex >= 0)) {
+            _dropBarRect = Rectangle.Empty;
+            if (this.IsHandleCreated && !this.IsDisposed) {
+                this.Invalidate();
+            }
+            return;
+        }
+        if (m.Msg == WM_PAINT && (_dragSourceIndex >= 0 || (_dropInsertSlot >= 0 && !_dropBarRect.IsEmpty))) {
+            if (!this.IsHandleCreated || this.IsDisposed) return;
+            try {
+                using (Graphics g = Graphics.FromHwnd(this.Handle)) {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                    if (_dragSourceIndex >= 0 && _dragSourceIndex < this.Items.Count) {
+                        Rectangle sb = this.Items[_dragSourceIndex].Bounds;
+                        if (sb.Width > 2 && sb.Height > 2 && sb.IntersectsWith(this.ClientRectangle)) {
+                            RectangleF rf = new RectangleF(sb.X + 1.5f, sb.Y + 1.5f, sb.Width - 3f, sb.Height - 3f);
+                            using (GraphicsPath sp = ModernWin32.CreateRoundRect(rf, 8))
+                            using (SolidBrush dim = new SolidBrush(Color.FromArgb(64, this.BackColor)))
+                            using (Pen dashPen = new Pen(Color.FromArgb(150, this.DropIndicatorColor), 1.3f)) {
+                                dashPen.DashStyle = DashStyle.Dash;
+                                g.FillPath(dim, sp);
+                                g.DrawPath(dashPen, sp);
+                            }
+                        }
+                    }
+
+                    if (_dropInsertSlot >= 0 && !_dropBarRect.IsEmpty) {
+                        Rectangle r = _dropBarRect;
+                        int cx = r.X + (r.Width / 2);
+                        int y1 = r.Top + 4;
+                        int y2 = r.Bottom - 4;
+                        if (y2 > y1) {
+                            using (Pen glowPen = new Pen(Color.FromArgb(72, this.DropIndicatorColor), 7f)) {
+                                glowPen.StartCap = LineCap.Round;
+                                glowPen.EndCap = LineCap.Round;
+                                g.DrawLine(glowPen, cx, y1, cx, y2);
+                            }
+                            using (Pen corePen = new Pen(this.DropIndicatorColor, 3f)) {
+                                corePen.StartCap = LineCap.Round;
+                                corePen.EndCap = LineCap.Round;
+                                g.DrawLine(corePen, cx, y1, cx, y2);
+                            }
+                            using (SolidBrush capBrush = new SolidBrush(this.DropIndicatorColor)) {
+                                g.FillEllipse(capBrush, cx - 3.5f, y1 - 3.5f, 7f, 7f);
+                                g.FillEllipse(capBrush, cx - 3.5f, y2 - 3.5f, 7f, 7f);
+                            }
+                        }
+                    }
+                }
+            } catch { }
+        }
     }
 }
 
@@ -2304,6 +2621,9 @@ function Show-FolderManager([ref]$Data) {
     [void]$grid.LargeImageList.Handle
     $grid.BorderStyle = "None"
     $grid.MultiSelect = $false
+    $grid.HideSelection = $false
+    $grid.AutoArrange = $true
+    $grid.Alignment = [Windows.Forms.ListViewAlignment]::Top
     $grid.AllowDrop = $true
     $grid.ShowItemToolTips = $true
     $grid.Font = $fontBase
@@ -2885,6 +3205,7 @@ function Show-FolderManager([ref]$Data) {
         $gridPadWrap.BackColor = $t.Card
         $grid.BackColor = $t.Card
         $grid.ForeColor = $t.TextPrimary
+        $grid.DropIndicatorColor = $t.Accent
 
         $shortcutRenameWrap.OuterBackColor = $t.Card
         $shortcutRenameWrap.CardBackColor = $t.InputBg
@@ -2965,7 +3286,34 @@ function Show-FolderManager([ref]$Data) {
     # =========================================================================
     # STATE & BUSINESS LOGIC HELPERS
     # =========================================================================
+    $script:reorderCommitPending = $false
+    $reorderSyncTimer = New-Object Windows.Forms.Timer
+    $reorderSyncTimer.Interval = 220
+    $reorderSyncTimer.Add_Tick({
+        $reorderSyncTimer.Stop()
+        if ($script:reorderCommitPending) {
+            $script:reorderCommitPending = $false
+            script:Commit-ManagerChanges
+        }
+    })
+
+    function script:Schedule-ReorderCommit {
+        $script:reorderCommitPending = $true
+        $reorderSyncTimer.Stop()
+        $reorderSyncTimer.Start()
+    }
+
+    function script:Flush-ReorderCommit {
+        $reorderSyncTimer.Stop()
+        if ($script:reorderCommitPending) {
+            $script:reorderCommitPending = $false
+            script:Commit-ManagerChanges
+        }
+    }
+
     function script:Commit-ManagerChanges([string]$ForceFolderId = "") {
+        $reorderSyncTimer.Stop()
+        $script:reorderCommitPending = $false
         Save-Data $Data.Value
         $sync = Write-Launcher $Data.Value
         $targets = New-Object System.Collections.Generic.List[string]
@@ -3165,7 +3513,7 @@ function Show-FolderManager([ref]$Data) {
             $shortcutActionsPanel.Visible = $false
             $jumpToFolderBtn.Visible = $false
             $gridHintLabel.Visible = $true
-            $gridHintLabel.Text = "Double-click a folder to manage its shortcuts, or click once to customize its tint and icon."
+            $gridHintLabel.Text = "Double-click a folder to open it, drag folders to reorder, or click once to customize its tint and icon."
         }
     }
 
@@ -4381,30 +4729,117 @@ function Show-FolderManager([ref]$Data) {
         return $movedApp
     }
 
+    $script:dragMode = ""
+    $script:dragSourceIndex = -1
+    $script:dragSourceName = ""
+    $script:lastDropSlot = -1
+
     $grid.Add_ItemDrag({
         param($sender, $e)
-        if (![string]::IsNullOrEmpty($script:selectedFolderId) -or ![string]::IsNullOrWhiteSpace($script:searchQuery)) {
-            try {
-                [void]$grid.DoDragDrop($e.Item, [Windows.Forms.DragDropEffects]::Move)
-            } finally {
-                if ($script:dragHoverFolderIdx -ne -1) {
-                    $script:dragHoverFolderIdx = -1
-                    $folderList.Invalidate()
-                }
+        if ($null -eq $e.Item) { return }
+        $isSearching = ![string]::IsNullOrWhiteSpace($script:searchQuery)
+        if ($isSearching) {
+            $script:dragMode = "SearchShortcut"
+        } elseif (![string]::IsNullOrEmpty($script:selectedFolderId)) {
+            $script:dragMode = "Shortcut"
+        } else {
+            $script:dragMode = "Folder"
+        }
+
+        $script:dragSourceIndex = $e.Item.Index
+        $script:dragSourceName = ([string]$e.Item.Text) -replace ' \[Missing\]$', ''
+        $script:lastDropSlot = -1
+
+        $reorderSyncTimer.Stop()
+        $e.Item.Selected = $true
+        $e.Item.Focused = $true
+        $grid.ShowItemToolTips = $false
+        $grid.SetDragSource($script:dragSourceIndex)
+
+        try {
+            [void]$grid.DoDragDrop($e.Item, [Windows.Forms.DragDropEffects]::Move)
+        } finally {
+            $grid.ClearDragState()
+            $grid.ShowItemToolTips = $true
+            $script:dragMode = ""
+            $script:dragSourceIndex = -1
+            $script:dragSourceName = ""
+            $script:lastDropSlot = -1
+            if ($script:dragHoverFolderIdx -ne -1) {
+                $script:dragHoverFolderIdx = -1
+                $folderList.Invalidate()
+            }
+            if ($script:reorderCommitPending) {
+                $reorderSyncTimer.Start()
             }
         }
     })
 
-    $gridDragEnterHandler = {
+    $gridDragOverHandler = {
         param($sender, $e)
+        $isSearching = ![string]::IsNullOrWhiteSpace($script:searchQuery)
+
         if ($e.Data.GetDataPresent([Windows.Forms.ListViewItem])) {
-            $e.Effect = [Windows.Forms.DragDropEffects]::Move
-        } elseif ($e.Data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
-            $e.Effect = [Windows.Forms.DragDropEffects]::Copy
-        } else {
-            $e.Effect = [Windows.Forms.DragDropEffects]::None
+            if ($isSearching) {
+                $grid.ClearDropIndicator()
+                $e.Effect = [Windows.Forms.DragDropEffects]::None
+                if ($script:lastDropSlot -ne -2) {
+                    $script:lastDropSlot = -2
+                    $statusLabel.Text = "Drag onto a folder in the left sidebar to move this shortcut."
+                }
+                return
+            }
+
+            $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
+            $srcIdx = if ($script:dragSourceIndex -ge 0) { $script:dragSourceIndex } elseif ($null -ne $draggedItem) { $draggedItem.Index } else { -1 }
+            $pt = $grid.PointToClient((New-Object Drawing.Point($e.X, $e.Y)))
+            $grid.AutoScrollForDrag($pt)
+
+            $drop = $grid.ComputeDropTarget($pt, $srcIdx)
+            if ($drop.IsValid -and !$drop.IsNoOp) {
+                $grid.SetDropIndicator($drop.InsertSlot, $drop.BarRect, $srcIdx)
+                $e.Effect = [Windows.Forms.DragDropEffects]::Move
+                if ($script:lastDropSlot -ne $drop.InsertSlot) {
+                    $script:lastDropSlot = $drop.InsertSlot
+                    if ($drop.TargetItemIndex -ge 0 -and $drop.TargetItemIndex -lt $grid.Items.Count) {
+                        $tgtName = ([string]$grid.Items[$drop.TargetItemIndex].Text) -replace ' \[Missing\]$', ''
+                        $posWord = if ($drop.InsertAfter) { "after" } else { "before" }
+                        $statusLabel.Text = "Drop to place '$($script:dragSourceName)' $posWord '$tgtName'."
+                    }
+                }
+            } else {
+                $grid.ClearDropIndicator()
+                $e.Effect = [Windows.Forms.DragDropEffects]::None
+                if ($script:lastDropSlot -ne -1) {
+                    $script:lastDropSlot = -1
+                    if ($script:dragMode -eq "Shortcut") {
+                        $statusLabel.Text = "Drag between icons to reorder, or onto a sidebar folder to move."
+                    } else {
+                        $statusLabel.Text = "Drag between folders to reorder."
+                    }
+                }
+            }
+            return
         }
+
+        if ($e.Data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
+            $grid.ClearDropIndicator()
+            if (!$isSearching -and ![string]::IsNullOrEmpty($script:selectedFolderId)) {
+                $e.Effect = [Windows.Forms.DragDropEffects]::Copy
+            } else {
+                $e.Effect = [Windows.Forms.DragDropEffects]::None
+            }
+            return
+        }
+
+        $grid.ClearDropIndicator()
+        $e.Effect = [Windows.Forms.DragDropEffects]::None
     }
+
+    $grid.Add_DragLeave({
+        $grid.ClearDropIndicator()
+        $script:lastDropSlot = -1
+    })
 
     $fileDragEnterHandler = {
         param($sender, $e)
@@ -4423,21 +4858,25 @@ function Show-FolderManager([ref]$Data) {
         $newHoverIdx = -1
 
         if ($e.Data.GetDataPresent([Windows.Forms.ListViewItem])) {
-            $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
-            $srcFolderId = $script:selectedFolderId
-            if ($null -ne $draggedItem -and $null -ne $draggedItem.Tag -and $draggedItem.Tag.PSObject.Properties['IsSearchResult'] -and [bool]$draggedItem.Tag.IsSearchResult) {
-                $srcFolderId = [string]$draggedItem.Tag.FolderId
-            }
-            if ($index -ge 0 -and $index -lt $foldersArr.Count -and ![string]::IsNullOrEmpty($srcFolderId)) {
-                $targetFolder = $foldersArr[$index]
-                if ($targetFolder -and [string]$targetFolder.id -ne $srcFolderId) {
-                    $e.Effect = [Windows.Forms.DragDropEffects]::Move
-                    $newHoverIdx = $index
+            if ($script:dragMode -eq "Folder") {
+                $e.Effect = [Windows.Forms.DragDropEffects]::None
+            } else {
+                $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
+                $srcFolderId = $script:selectedFolderId
+                if ($null -ne $draggedItem -and $null -ne $draggedItem.Tag -and $draggedItem.Tag.PSObject.Properties['IsSearchResult'] -and [bool]$draggedItem.Tag.IsSearchResult) {
+                    $srcFolderId = [string]$draggedItem.Tag.FolderId
+                }
+                if ($index -ge 0 -and $index -lt $foldersArr.Count -and ![string]::IsNullOrEmpty($srcFolderId)) {
+                    $targetFolder = $foldersArr[$index]
+                    if ($targetFolder -and [string]$targetFolder.id -ne $srcFolderId) {
+                        $e.Effect = [Windows.Forms.DragDropEffects]::Move
+                        $newHoverIdx = $index
+                    } else {
+                        $e.Effect = [Windows.Forms.DragDropEffects]::None
+                    }
                 } else {
                     $e.Effect = [Windows.Forms.DragDropEffects]::None
                 }
-            } else {
-                $e.Effect = [Windows.Forms.DragDropEffects]::None
             }
         } elseif ($e.Data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
             if ($index -ge 0 -and $index -lt $foldersArr.Count) {
@@ -4473,23 +4912,88 @@ function Show-FolderManager([ref]$Data) {
 
     $gridDragDropHandler = {
         param($sender, $e)
+        $grid.ClearDragState()
+        $script:lastDropSlot = -1
+
         if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
             $statusLabel.Text = "Drag a search result onto a folder in the left sidebar to move it."
             return
         }
-        if ([string]::IsNullOrEmpty($script:selectedFolderId)) {
-            $statusLabel.Text = "Please open or select a folder on the left first."
-            return
-        }
-        $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
-        if (!$folder) { return }
 
-        # Case 1: Reordering an existing shortcut inside the grid
+        # Case 1: Reordering an existing item inside the grid (shortcut inside folder OR folder in All Folders)
         if ($e.Data.GetDataPresent([Windows.Forms.ListViewItem])) {
-            $pt = $grid.PointToClient((New-Object Drawing.Point($e.X, $e.Y)))
-            $targetItem = $grid.GetItemAt($pt.X, $pt.Y)
             $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
             if ($null -eq $draggedItem) { return }
+            $pt = $grid.PointToClient((New-Object Drawing.Point($e.X, $e.Y)))
+
+            # Subcase 1A: Reordering folders in All Folders overview
+            if ([string]::IsNullOrEmpty($script:selectedFolderId)) {
+                $fromId = [string]$draggedItem.Tag
+                $foldersArr = @($Data.Value.folders)
+                $fromIdx = -1
+                for ($i = 0; $i -lt $foldersArr.Count; $i++) {
+                    if ([string]$foldersArr[$i].id -eq $fromId) { $fromIdx = $i; break }
+                }
+                if ($fromIdx -lt 0) { return }
+
+                $drop = $grid.ComputeDropTarget($pt, $fromIdx)
+                if (!$drop.IsValid -or $drop.IsNoOp -or $drop.FinalIndex -eq $fromIdx) { return }
+                $finalIdx = $drop.FinalIndex
+
+                $fList = New-Object System.Collections.Generic.List[object]
+                foreach ($f in $foldersArr) { [void]$fList.Add($f) }
+                $movedFolder = $fList[$fromIdx]
+                $fList.RemoveAt($fromIdx)
+                $fList.Insert($finalIdx, $movedFolder)
+                $Data.Value.folders = $fList.ToArray()
+
+                # Instant in-place reorder in both grid and sidebar (zero disk icon reload)
+                $grid.BeginUpdate()
+                try {
+                    if ($fromIdx -lt $grid.Items.Count) {
+                        $movedLv = $grid.Items[$fromIdx]
+                        $savedKey = $movedLv.ImageKey
+                        $grid.Items.RemoveAt($fromIdx)
+                        $grid.Items.Insert($finalIdx, $movedLv)
+                        if (![string]::IsNullOrEmpty($savedKey)) { $movedLv.ImageKey = $savedKey }
+                        $grid.ArrangeIcons([Windows.Forms.ListViewAlignment]::Top)
+                        $movedLv.Selected = $true
+                        $movedLv.Focused = $true
+                        $movedLv.EnsureVisible()
+                    }
+                } finally {
+                    $grid.EndUpdate()
+                }
+                $grid.Update()
+
+                $script:suppressListEvent = $true
+                $folderList.BeginUpdate()
+                try {
+                    if ($fromIdx -lt $folderList.Items.Count) {
+                        $movedLbl = $folderList.Items[$fromIdx]
+                        $folderList.Items.RemoveAt($fromIdx)
+                        $folderList.Items.Insert($finalIdx, $movedLbl)
+                    }
+                } finally {
+                    $folderList.EndUpdate()
+                    $script:suppressListEvent = $false
+                }
+                $folderList.Invalidate()
+
+                Save-Data $Data.Value
+                try {
+                    $stateFile = Join-Path $Resource "FolderState.txt"
+                    $allCurrent = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
+                    [IO.File]::WriteAllLines($stateFile, $allCurrent, $Utf8NoBom)
+                } catch {}
+
+                $statusLabel.Text = "Moved folder '$($movedFolder.name)' to position $($finalIdx + 1)."
+                return
+            }
+
+            # Subcase 1B: Reordering shortcuts inside an open folder
+            $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
+            if (!$folder) { return }
 
             $fromId = [string]$draggedItem.Tag
             $shortcutsArr = @($folder.shortcuts)
@@ -4499,30 +5003,51 @@ function Show-FolderManager([ref]$Data) {
             }
             if ($fromIdx -lt 0) { return }
 
-            $toIdx = $shortcutsArr.Count - 1
-            if ($null -ne $targetItem) {
-                $toId = [string]$targetItem.Tag
-                for ($i = 0; $i -lt $shortcutsArr.Count; $i++) {
-                    if ([string]$shortcutsArr[$i].id -eq $toId) { $toIdx = $i; break }
+            $drop = $grid.ComputeDropTarget($pt, $fromIdx)
+            if (!$drop.IsValid -or $drop.IsNoOp -or $drop.FinalIndex -eq $fromIdx) { return }
+            $finalIdx = $drop.FinalIndex
+
+            $list = New-Object System.Collections.Generic.List[object]
+            foreach ($s in $shortcutsArr) { [void]$list.Add($s) }
+            $movedApp = $list[$fromIdx]
+            $list.RemoveAt($fromIdx)
+            $list.Insert($finalIdx, $movedApp)
+            $folder.shortcuts = $list.ToArray()
+
+            # Instant in-place ListView reorder (preserves icons, tooltips, scroll position, & selection)
+            $grid.BeginUpdate()
+            try {
+                if ($fromIdx -lt $grid.Items.Count) {
+                    $movedLv = $grid.Items[$fromIdx]
+                    $savedKey = $movedLv.ImageKey
+                    $grid.Items.RemoveAt($fromIdx)
+                    $grid.Items.Insert($finalIdx, $movedLv)
+                    if (![string]::IsNullOrEmpty($savedKey)) { $movedLv.ImageKey = $savedKey }
+                    $grid.ArrangeIcons([Windows.Forms.ListViewAlignment]::Top)
+                    $movedLv.Selected = $true
+                    $movedLv.Focused = $true
+                    $movedLv.EnsureVisible()
                 }
+            } finally {
+                $grid.EndUpdate()
             }
+            $grid.Update()
 
-            if ($fromIdx -ne $toIdx -and $fromIdx -ge 0 -and $toIdx -ge 0) {
-                $list = New-Object System.Collections.Generic.List[object]
-                foreach ($s in $shortcutsArr) { [void]$list.Add($s) }
-                $item = $list[$fromIdx]
-                $list.RemoveAt($fromIdx)
-                $list.Insert($toIdx, $item)
-                $folder.shortcuts = $list.ToArray()
-
-                script:Commit-ManagerChanges
-                script:Refresh-UI
-                $statusLabel.Text = "Rearranged shortcuts in '$($folder.name)'."
-            }
+            # Persist Data.json immediately and debounce Rainmeter refresh so back-to-back drags stay instant
+            Save-Data $Data.Value
+            script:Schedule-ReorderCommit
+            $statusLabel.Text = "Moved '$($movedApp.name)' to position $($finalIdx + 1) in '$($folder.name)'."
             return
         }
 
         # Case 2: Dropping external files/shortcuts from Windows Explorer
+        if ([string]::IsNullOrEmpty($script:selectedFolderId)) {
+            $statusLabel.Text = "Open a folder first, or drop files directly onto a folder in the left sidebar."
+            return
+        }
+        $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
+        if (!$folder) { return }
+
         if ($e.Data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
             $rawDrop = $e.Data.GetData([Windows.Forms.DataFormats]::FileDrop)
             $paths = if ($null -ne $rawDrop) { [string[]]$rawDrop } else { [string[]]@() }
@@ -4551,6 +5076,7 @@ function Show-FolderManager([ref]$Data) {
 
         # Case 1: Moving a shortcut dragged from the open folder or search results into another folder
         if ($e.Data.GetDataPresent([Windows.Forms.ListViewItem])) {
+            if ($script:dragMode -eq "Folder") { return }
             $draggedItem = $e.Data.GetData([Windows.Forms.ListViewItem])
             if ($null -eq $draggedItem) { return }
             $srcFolderId = $script:selectedFolderId
@@ -4588,7 +5114,8 @@ function Show-FolderManager([ref]$Data) {
     $form.Add_DragEnter($fileDragEnterHandler)
     $folderList.Add_DragEnter($folderListDragOverHandler)
     $folderList.Add_DragOver($folderListDragOverHandler)
-    $grid.Add_DragEnter($gridDragEnterHandler)
+    $grid.Add_DragEnter($gridDragOverHandler)
+    $grid.Add_DragOver($gridDragOverHandler)
     $grid.Add_DragDrop($gridDragDropHandler)
     $folderList.Add_DragDrop($folderListDragDropHandler)
 
@@ -4613,9 +5140,17 @@ function Show-FolderManager([ref]$Data) {
         $form.BringToFront()
     })
 
+    $form.Add_FormClosing({
+        script:Flush-ReorderCommit
+    })
+
     try {
         [void]$form.ShowDialog()
     } finally {
+        if ($null -ne $reorderSyncTimer) {
+            $reorderSyncTimer.Stop()
+            $reorderSyncTimer.Dispose()
+        }
         if ($null -ne $grid.LargeImageList) { $grid.LargeImageList.Dispose() }
         if ($null -ne $uiToolTip) { $uiToolTip.Dispose() }
         foreach ($fnt in @($fontBase, $fontTitle, $fontBrand, $fontSection, $fontCaption, $fontSmallBold, $fontNav, $fontBtn, $fontPlus, $fontList, $fontListBold, $fontBadge)) {
