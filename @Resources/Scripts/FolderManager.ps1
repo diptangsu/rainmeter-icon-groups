@@ -43,6 +43,35 @@ public class IconExtractor {
     public static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    public static bool FocusWindowByTitle(string title) {
+        if (string.IsNullOrEmpty(title)) return false;
+        IntPtr hWnd = FindWindow(null, title);
+        if (hWnd == IntPtr.Zero) return false;
+        if (IsIconic(hWnd)) {
+            ShowWindow(hWnd, 9); // SW_RESTORE
+        } else {
+            ShowWindow(hWnd, 5); // SW_SHOW
+        }
+        const uint SWP_NOMOVE = 0x0002u;
+        const uint SWP_NOSIZE = 0x0001u;
+        const uint SWP_SHOWWINDOW = 0x0040u;
+        SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(hWnd, new IntPtr(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+        return true;
+    }
 
     public static IntPtr GetShellIconHandle(string path, bool isDirectory) {
         const uint SHGFI_ICON = 0x000000100u;
@@ -5036,10 +5065,40 @@ function Get-Folder($Data) {
     return @($Data.folders | Where-Object { $_.name -eq $chosen })[0]
 }
 
+if ($Action -eq "Manage") {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Root.ToLowerInvariant()))
+        $hashHex = ([BitConverter]::ToString($hashBytes) -replace '-', '').Substring(0, 16)
+    } finally {
+        $sha.Dispose()
+    }
+    $mutexName = "Local\IconGroups_Settings_$hashHex"
+    $createdNew = $false
+    $mutex = New-Object System.Threading.Mutex($false, $mutexName, [ref]$createdNew)
+    $hasLock = $false
+    try {
+        try {
+            $hasLock = $mutex.WaitOne(0, $false)
+        } catch [System.Threading.AbandonedMutexException] {
+            $hasLock = $true
+        }
+        if (!$hasLock) {
+            [void][IconExtractor]::FocusWindowByTitle("Icon Groups - Settings")
+            exit 0
+        }
+        $data = Load-Data
+        Show-FolderManager ([ref]$data)
+    } finally {
+        if ($hasLock) { try { $mutex.ReleaseMutex() } catch {} }
+        $mutex.Dispose()
+    }
+    exit 0
+}
+
 $data = Load-Data
 switch ($Action) {
     "LoadFolders" { Sync-FolderSkins $data; exit 0 }
-    "Manage" { Show-FolderManager ([ref]$data); exit 0 }
     "ToggleFolders" {
         $curHidden = ($data.PSObject.Properties['foldersHidden'] -and [bool]$data.foldersHidden)
         Set-FoldersVisibility $data (!$curHidden)
