@@ -261,6 +261,68 @@ function Read-IniText([string]$Path) {
 function Write-IniText([string]$Path, [string]$Content) {
     [IO.File]::WriteAllText($Path, $Content, $Utf16LeBom)
 }
+
+function Get-RainmeterIniPath {
+    $appDataIni = Join-Path $env:APPDATA "Rainmeter\Rainmeter.ini"
+    if (Test-Path -LiteralPath $appDataIni) { return $appDataIni }
+    if (![string]::IsNullOrWhiteSpace($RainmeterExe)) {
+        $portableIni = Join-Path (Split-Path -Parent $RainmeterExe) "Rainmeter.ini"
+        if (Test-Path -LiteralPath $portableIni) { return $portableIni }
+    }
+    try {
+        $rmProcs = [Diagnostics.Process]::GetProcessesByName("Rainmeter")
+        try {
+            if ($rmProcs -and $rmProcs.Length -gt 0) {
+                $exeDir = Split-Path -Parent $rmProcs[0].MainModule.FileName
+                $procIni = Join-Path $exeDir "Rainmeter.ini"
+                if (Test-Path -LiteralPath $procIni) { return $procIni }
+            }
+        } finally {
+            if ($rmProcs) { foreach ($p in $rmProcs) { try { $p.Dispose() } catch {} } }
+        }
+    } catch {}
+    return ""
+}
+
+function Get-RainmeterSkinPosition([string]$ConfigPath) {
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return $null }
+    $rmIni = Get-RainmeterIniPath
+    if ([string]::IsNullOrWhiteSpace($rmIni)) { return $null }
+    try {
+        $text = Read-IniText $rmIni
+        $escapedSec = [Regex]::Escape($ConfigPath)
+        $m = [Regex]::Match($text, "(?ims)^\[$escapedSec\]\s*\r?\n(.*?)(?=^\[|\z)")
+        if (!$m.Success) { return $null }
+        $body = $m.Groups[1].Value
+        $wx = $null; $wy = $null
+        if ($body -match '(?m)^WindowX=([^\r\n]+)') {
+            $rawX = $matches[1].Trim()
+            if ($rawX -match '^-?\d+(?:\.\d+)?[RrBb%]?$') { $wx = $rawX }
+        }
+        if ($body -match '(?m)^WindowY=([^\r\n]+)') {
+            $rawY = $matches[1].Trim()
+            if ($rawY -match '^-?\d+(?:\.\d+)?[RrBb%]?$') { $wy = $rawY }
+        }
+        if ($null -ne $wx -and $null -ne $wy) {
+            return @{ X = $wx; Y = $wy }
+        }
+    } catch {}
+    return $null
+}
+
+function Test-FolderNameExists($Folders, [string]$CandidateName, [string]$ExcludeId = "") {
+    if ($null -eq $Folders -or [string]::IsNullOrWhiteSpace($CandidateName)) { return $false }
+    $candTrim = $CandidateName.Trim()
+    $candDir = Get-FolderDirectoryName $candTrim
+    foreach ($f in $Folders) {
+        if ($null -eq $f) { continue }
+        if (![string]::IsNullOrEmpty($ExcludeId) -and [string]$f.id -eq $ExcludeId) { continue }
+        $fName = [string]$f.name
+        if ($fName.Equals($candTrim, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ((Get-FolderDirectoryName $fName).Equals($candDir, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
 $MonitorMetricsFile = Join-Path $Resource "MonitorMetrics.lua"
 
 function Normalize-HexColor([string]$HexColor) {
@@ -3110,7 +3172,7 @@ function Show-FolderManager([ref]$Data) {
     $newFolderButton.Add_Click({
         $name = $newFolderName.Text.Trim()
         if (!$name) { $statusLabel.Text = "Type a new folder name in the sidebar input first."; $newFolderName.Focus(); return }
-        if (@($Data.Value.folders | Where-Object { [string]$_.name -eq $name }).Count -gt 0) {
+        if (Test-FolderNameExists $Data.Value.folders $name) {
             $statusLabel.Text = "A folder named '$name' already exists."; return
         }
         $newId = "f_" + [Guid]::NewGuid().ToString("N").Substring(0,8)
@@ -3160,7 +3222,12 @@ function Show-FolderManager([ref]$Data) {
         if (!$newName) { return }
         $folder = Get-TargetFolder
         if (!$folder) { return }
-        if ([string]$folder.name -eq $newName) { return }
+        if ([string]$folder.name -ceq $newName) { return }
+        if (Test-FolderNameExists $Data.Value.folders $newName ([string]$folder.id)) {
+            $statusLabel.Text = "A folder named '$newName' already exists."
+            $renameBox.Text = [string]$folder.name
+            return
+        }
         $folder.name = $newName
         Commit-ManagerChanges
         Refresh-UI
@@ -4258,8 +4325,9 @@ function Write-Launcher($Data) {
         [void]$iconSet.Add([IO.Path]::GetFileName($p))
     }
 
-    # Read existing WindowX / WindowY positions without deleting active directories
+    # Read existing FolderID -> directory mapping and fallback WindowX / WindowY before removing old directories
     $existingPos = @{}
+    $existingDirById = @{}
     $existingDirSet = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
     $existingDirs = @(Get-ChildItem -LiteralPath $FolderRoot -Directory -ErrorAction SilentlyContinue)
     foreach ($dir in $existingDirs) {
@@ -4267,9 +4335,15 @@ function Write-Launcher($Data) {
         if (Test-Path $iniFile) {
             [void]$existingDirSet.Add($dir.Name)
             $rawIni = Read-IniText $iniFile
+            if ($rawIni -match '(?m)^FolderID=([^\r\n]+)') {
+                $oldFid = $matches[1].Trim()
+                if (![string]::IsNullOrEmpty($oldFid)) {
+                    $existingDirById[$oldFid] = $dir.Name
+                }
+            }
             $wx = $null; $wy = $null
-            if ($rawIni -match '(?m)^WindowX=(-?\d+)') { $wx = $matches[1] }
-            if ($rawIni -match '(?m)^WindowY=(-?\d+)') { $wy = $matches[1] }
+            if ($rawIni -match '(?m)^WindowX=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wx = $matches[1] }
+            if ($rawIni -match '(?m)^WindowY=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wy = $matches[1] }
             if ($null -ne $wx -and $null -ne $wy) {
                 $existingPos[$dir.Name] = @{ X = $wx; Y = $wy }
             }
@@ -4351,7 +4425,22 @@ function Write-Launcher($Data) {
             New-Item -ItemType Directory -Path $folderDir -Force | Out-Null
         }
 
-        if ($existingPos.ContainsKey($folderName)) {
+        $preservedPos = $null
+        if ($isNewlyCreated -and $existingDirById.ContainsKey($folderId)) {
+            $oldDirName = [string]$existingDirById[$folderId]
+            if (![string]::IsNullOrEmpty($oldDirName)) {
+                $rootCfgName = Get-RootConfigName
+                $preservedPos = Get-RainmeterSkinPosition "$rootCfgName\Folders\$oldDirName"
+                if ($null -eq $preservedPos -and $existingPos.ContainsKey($oldDirName)) {
+                    $preservedPos = $existingPos[$oldDirName]
+                }
+            }
+        }
+
+        if ($null -ne $preservedPos) {
+            $x = $preservedPos.X
+            $y = $preservedPos.Y
+        } elseif ($existingPos.ContainsKey($folderName)) {
             $x = $existingPos[$folderName].X
             $y = $existingPos[$folderName].Y
         } else {
@@ -4362,7 +4451,7 @@ function Write-Launcher($Data) {
 
         if ($isNewlyCreated) {
             [void]$createdFolders.Add($folderName)
-            $createdPositions[$folderName] = @{ X = [int]$x; Y = [int]$y }
+            $createdPositions[$folderName] = @{ X = $x; Y = $y }
         }
 
         $folderLines = New-Object System.Collections.Generic.List[string]
@@ -4703,7 +4792,7 @@ function Refresh-Skin {
                 $createdActivateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
                 if ($null -ne $CreatedPositions -and $CreatedPositions.ContainsKey($folderName)) {
                     $pos = $CreatedPositions[$folderName]
-                    $moveBang = "[!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"][!KeepOnScreen 0 `"$cfg`"]"
+                    $moveBang = "[!KeepOnScreen 0 `"$cfg`"][!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"]"
                 } else {
                     $moveBang = "[!Draggable 1 `"$cfg`"][!KeepOnScreen 0 `"$cfg`"]"
                 }
@@ -4734,6 +4823,25 @@ function Get-RootConfigName {
     if (![string]::IsNullOrWhiteSpace($LauncherConfig)) {
         return $LauncherConfig.Trim().TrimEnd('\')
     }
+    try {
+        $rmIni = Get-RainmeterIniPath
+        if (![string]::IsNullOrWhiteSpace($rmIni)) {
+            $rmText = Read-IniText $rmIni
+            if ($rmText -match '(?m)^SkinPath=([^\r\n]+)') {
+                $skinRoot = $matches[1].Trim().TrimEnd('\', '/')
+                if (![string]::IsNullOrWhiteSpace($skinRoot) -and $Root.StartsWith($skinRoot + "\", [StringComparison]::OrdinalIgnoreCase)) {
+                    $rel = $Root.Substring($skinRoot.Length + 1).Trim('\', '/')
+                    if (![string]::IsNullOrWhiteSpace($rel)) { return $rel }
+                }
+            }
+        }
+        $skinsMarker = "\Skins\"
+        $idx = $Root.LastIndexOf($skinsMarker, [StringComparison]::OrdinalIgnoreCase)
+        if ($idx -ge 0) {
+            $rel = $Root.Substring($idx + $skinsMarker.Length).Trim('\', '/')
+            if (![string]::IsNullOrWhiteSpace($rel)) { return $rel }
+        }
+    } catch {}
     return (Split-Path -Leaf $Root)
 }
 
@@ -4829,17 +4937,33 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
         }
 
         $showBangs = New-Object System.Collections.Generic.List[string]
+        $moveBangs = New-Object System.Collections.Generic.List[string]
         foreach ($folderName in $folderNames) {
             $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
             if (Test-Path $iniPath) {
                 $cfg = "$rootCfg\Folders\$folderName"
                 $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
+                if ($null -eq (Get-RainmeterSkinPosition $cfg)) {
+                    try {
+                        $rawIni = Read-IniText $iniPath
+                        $wx = $null; $wy = $null
+                        if ($rawIni -match '(?m)^WindowX=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wx = $matches[1] }
+                        if ($rawIni -match '(?m)^WindowY=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wy = $matches[1] }
+                        if ($null -ne $wx -and $null -ne $wy) {
+                            $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $wx $wy `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                        }
+                    } catch {}
+                }
             }
         }
         foreach ($tb in (Get-LauncherToggleBangs $false $rootCfg)) {
             $showBangs.Add($tb)
         }
-        Invoke-RainmeterBangs $showBangs.ToArray()
+        Invoke-RainmeterBangs $showBangs.ToArray() -Wait
+        if ($moveBangs.Count -gt 0) {
+            Start-Sleep -Milliseconds 120
+            Invoke-RainmeterBangs $moveBangs.ToArray()
+        }
     }
 }
 
@@ -4912,19 +5036,32 @@ switch ($Action) {
     "AddFolder" {
         $name = Show-TextPrompt "Create folder" "Enter a folder name:"
         if ($name) {
-            if (@($data.folders | Where-Object { $_.name -eq $name }).Count -gt 0) {
+            if (Test-FolderNameExists $data.folders $name) {
                 [Windows.Forms.MessageBox]::Show("A folder with that name already exists.") | Out-Null
+                exit 0
             } else {
                 $id = "f_" + [Guid]::NewGuid().ToString("N").Substring(0,8)
-                $data.folders = @($data.folders) + @([pscustomobject]@{ id = $id; name = $name; shortcuts = @() })
+                $data.folders = @($data.folders) + @([pscustomobject]@{ id = $id; name = $name; shortcuts = @(); icon = ""; accentColor = "" })
             }
+        } else {
+            exit 0
         }
     }
     "RenameFolder" {
         $folder = Get-Folder $data
         if ($folder) {
             $name = Show-TextPrompt "Rename folder" "New folder name:" ([string]$folder.name)
-            if ($name) { $folder.name = $name }
+            if ($name -and $name -cne [string]$folder.name) {
+                if (Test-FolderNameExists $data.folders $name ([string]$folder.id)) {
+                    [Windows.Forms.MessageBox]::Show("A folder with that name already exists.") | Out-Null
+                    exit 0
+                }
+                $folder.name = $name
+            } else {
+                exit 0
+            }
+        } else {
+            exit 0
         }
     }
     "DeleteFolder" {
