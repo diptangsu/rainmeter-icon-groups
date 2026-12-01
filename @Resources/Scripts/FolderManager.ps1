@@ -444,6 +444,33 @@ function Get-RainmeterSkinPosition([string]$ConfigPath) {
     return $null
 }
 
+function Get-PrimaryWorkOrigin {
+    $originX = 0
+    $originY = 0
+    try {
+        $mons = [MonitorMetricsHelper]::GetMonitors()
+        if ($null -ne $mons) {
+            foreach ($m in $mons) {
+                if ($m.IsPrimary) {
+                    $originX = [int]$m.WorkX
+                    $originY = [int]$m.WorkY
+                    break
+                }
+            }
+        }
+    } catch {}
+    return @{ X = $originX; Y = $originY }
+}
+
+function Get-DefaultFolderGridPosition([int]$Index, [double]$FolderSizeNum = 1.0, $Origin = $null) {
+    $ox = if ($null -ne $Origin) { [int]$Origin.X } else { 0 }
+    $oy = if ($null -ne $Origin) { [int]$Origin.Y } else { 0 }
+    $gridScale = [Math]::Max(1.0, $FolderSizeNum)
+    $gx = $ox + 36 + (($Index % 5) * [int][Math]::Round(124 * $gridScale))
+    $gy = $oy + 18 + ([Math]::Floor($Index / 5) * [int][Math]::Round(100 * $gridScale))
+    return @{ X = [int]$gx; Y = [int]$gy }
+}
+
 function Test-FolderNameExists($Folders, [string]$CandidateName, [string]$ExcludeId = "") {
     if ($null -eq $Folders -or [string]::IsNullOrWhiteSpace($CandidateName)) { return $false }
     $candTrim = $CandidateName.Trim()
@@ -4780,8 +4807,7 @@ function Write-Launcher($Data) {
         [void]$iconSet.Add([IO.Path]::GetFileName($p))
     }
 
-    # Read existing FolderID -> directory mapping and fallback WindowX / WindowY before removing old directories
-    $existingPos = @{}
+    # Map existing FolderID -> directory name before removing old directories so renames preserve Rainmeter.ini positions
     $existingDirById = @{}
     $existingDirSet = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
     $existingDirs = @(Get-ChildItem -LiteralPath $FolderRoot -Directory -ErrorAction SilentlyContinue)
@@ -4789,19 +4815,15 @@ function Write-Launcher($Data) {
         $iniFile = Join-Path $dir.FullName "Folder.ini"
         if (Test-Path $iniFile) {
             [void]$existingDirSet.Add($dir.Name)
-            $rawIni = Read-IniText $iniFile
-            if ($rawIni -match '(?m)^FolderID=([^\r\n]+)') {
-                $oldFid = $matches[1].Trim()
-                if (![string]::IsNullOrEmpty($oldFid)) {
-                    $existingDirById[$oldFid] = $dir.Name
+            try {
+                $rawIni = Read-IniText $iniFile
+                if ($rawIni -match '(?m)^FolderID=([^\r\n]+)') {
+                    $oldFid = $matches[1].Trim()
+                    if (![string]::IsNullOrEmpty($oldFid)) {
+                        $existingDirById[$oldFid] = $dir.Name
+                    }
                 }
-            }
-            $wx = $null; $wy = $null
-            if ($rawIni -match '(?m)^WindowX=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wx = $matches[1] }
-            if ($rawIni -match '(?m)^WindowY=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wy = $matches[1] }
-            if ($null -ne $wx -and $null -ne $wy) {
-                $existingPos[$dir.Name] = @{ X = $wx; Y = $wy }
-            }
+            } catch {}
         }
     }
 
@@ -4869,6 +4891,7 @@ function Write-Launcher($Data) {
     $changedFolders = New-Object System.Collections.Generic.List[string]
     $createdFolders = New-Object System.Collections.Generic.List[string]
     $createdPositions = @{}
+    $primaryOrigin = $null
     $invCulture = [System.Globalization.CultureInfo]::InvariantCulture
     $targetCheckShell = $null
     try {
@@ -4882,33 +4905,24 @@ function Write-Launcher($Data) {
             New-Item -ItemType Directory -Path $folderDir -Force | Out-Null
         }
 
-        $preservedPos = $null
-        if ($isNewlyCreated -and $existingDirById.ContainsKey($folderId)) {
-            $oldDirName = [string]$existingDirById[$folderId]
-            if (![string]::IsNullOrEmpty($oldDirName)) {
-                $rootCfgName = Get-RootConfigName
-                $preservedPos = Get-RainmeterSkinPosition "$rootCfgName\Folders\$oldDirName"
-                if ($null -eq $preservedPos -and $existingPos.ContainsKey($oldDirName)) {
-                    $preservedPos = $existingPos[$oldDirName]
-                }
-            }
-        }
-
-        if ($null -ne $preservedPos) {
-            $x = $preservedPos.X
-            $y = $preservedPos.Y
-        } elseif ($existingPos.ContainsKey($folderName)) {
-            $x = $existingPos[$folderName].X
-            $y = $existingPos[$folderName].Y
-        } else {
-            $gridScale = [Math]::Max(1.0, $folderSizeNum)
-            $x = 36 + (($i % 5) * [int][Math]::Round(124 * $gridScale))
-            $y = 18 + ([Math]::Floor($i / 5) * [int][Math]::Round(100 * $gridScale))
-        }
-
         if ($isNewlyCreated) {
             [void]$createdFolders.Add($folderName)
-            $createdPositions[$folderName] = @{ X = $x; Y = $y }
+            $spawnPos = $null
+            if ($existingDirById.ContainsKey($folderId)) {
+                $oldDirName = [string]$existingDirById[$folderId]
+                if (![string]::IsNullOrEmpty($oldDirName)) {
+                    $rootCfgName = Get-RootConfigName
+                    $spawnPos = Get-RainmeterSkinPosition "$rootCfgName\Folders\$oldDirName"
+                }
+            }
+            if ($null -eq $spawnPos -and $folder.PSObject.Properties['pendingX'] -and $folder.PSObject.Properties['pendingY'] -and $null -ne $folder.pendingX -and $null -ne $folder.pendingY) {
+                $spawnPos = @{ X = $folder.pendingX; Y = $folder.pendingY }
+            }
+            if ($null -eq $spawnPos) {
+                if ($null -eq $primaryOrigin) { $primaryOrigin = Get-PrimaryWorkOrigin }
+                $spawnPos = Get-DefaultFolderGridPosition $i $folderSizeNum $primaryOrigin
+            }
+            $createdPositions[$folderName] = $spawnPos
         }
 
         $folderLines = New-Object System.Collections.Generic.List[string]
@@ -4921,8 +4935,6 @@ function Write-Launcher($Data) {
         $folderLines.Add("KeepPosition=1")
         $folderLines.Add("KeepOnScreen=0")
         $folderLines.Add("SolidColor=0,0,0,1")
-        $folderLines.Add("WindowX=$x")
-        $folderLines.Add("WindowY=$y")
         $folderLines.Add("")
         $folderLines.Add("[Metadata]")
         $folderLines.Add("Name=$(Escape-Ini ([string]$folder.name)) Folder")
@@ -5299,7 +5311,24 @@ function Refresh-Skin {
         Start-Sleep -Milliseconds 600
     }
 
-    if ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden) { return }
+    if ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden) {
+        if ($null -ne $CreatedPositions -and $CreatedPositions.Count -gt 0) {
+            $foldersArr = @($Data.folders)
+            $dirNames = [string[]](Get-FolderDirectoryNames $foldersArr)
+            $savedPending = $false
+            for ($i = 0; $i -lt $foldersArr.Count; $i++) {
+                $fn = $dirNames[$i]
+                if ($CreatedPositions.ContainsKey($fn)) {
+                    $pos = $CreatedPositions[$fn]
+                    $foldersArr[$i] | Add-Member -NotePropertyName "pendingX" -NotePropertyValue $pos.X -Force
+                    $foldersArr[$i] | Add-Member -NotePropertyName "pendingY" -NotePropertyValue $pos.Y -Force
+                    $savedPending = $true
+                }
+            }
+            if ($savedPending) { Save-Data $Data }
+        }
+        return
+    }
     if ($targets.Length -eq 0) { return }
     if (!$hasNewFolders) {
         Start-Sleep -Milliseconds 60
@@ -5479,24 +5508,32 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
 
         $showBangs = New-Object System.Collections.Generic.List[string]
         $moveBangs = New-Object System.Collections.Generic.List[string]
-        foreach ($folderName in $folderNames) {
+        $foldersArr = @($Data.folders)
+        $fSizeVal = if ($Data.PSObject.Properties['folderSize'] -and $null -ne $Data.folderSize) { [int]$Data.folderSize } else { 100 }
+        $fSizeNum = [Math]::Round([Math]::Max(60, [Math]::Min(150, $fSizeVal)) / 100.0, 2)
+        $primaryOrigin = $null
+        $clearedPending = $false
+
+        for ($i = 0; $i -lt $folderNames.Length; $i++) {
+            $folderName = $folderNames[$i]
             $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
             if (Test-Path $iniPath) {
                 $cfg = "$rootCfg\Folders\$folderName"
                 $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
-                if ($null -eq (Get-RainmeterSkinPosition $cfg)) {
-                    try {
-                        $rawIni = Read-IniText $iniPath
-                        $wx = $null; $wy = $null
-                        if ($rawIni -match '(?m)^WindowX=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wx = $matches[1] }
-                        if ($rawIni -match '(?m)^WindowY=(-?\d+(?:\.\d+)?[RrBb%]?)') { $wy = $matches[1] }
-                        if ($null -ne $wx -and $null -ne $wy) {
-                            $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $wx $wy `"$cfg`"][!Draggable 1 `"$cfg`"]")
-                        }
-                    } catch {}
+                $fObj = if ($i -lt $foldersArr.Count) { $foldersArr[$i] } else { $null }
+                if ($null -ne $fObj -and $fObj.PSObject.Properties['pendingX'] -and $fObj.PSObject.Properties['pendingY'] -and $null -ne $fObj.pendingX -and $null -ne $fObj.pendingY) {
+                    $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($fObj.pendingX) $($fObj.pendingY) `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                    $fObj.PSObject.Properties.Remove('pendingX')
+                    $fObj.PSObject.Properties.Remove('pendingY')
+                    $clearedPending = $true
+                } elseif ($null -eq (Get-RainmeterSkinPosition $cfg)) {
+                    if ($null -eq $primaryOrigin) { $primaryOrigin = Get-PrimaryWorkOrigin }
+                    $defPos = Get-DefaultFolderGridPosition $i $fSizeNum $primaryOrigin
+                    $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($defPos.X) $($defPos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"]")
                 }
             }
         }
+        if ($clearedPending) { Save-Data $Data }
         foreach ($tb in (Get-LauncherToggleBangs $false $rootCfg)) {
             $showBangs.Add($tb)
         }
@@ -5817,45 +5854,14 @@ switch ($Action) {
         Save-Data $data
         $sync = Write-Launcher $data
 
-        $originX = 0
-        $originY = 0
-        try {
-            $mons = [MonitorMetricsHelper]::GetMonitors()
-            if ($null -ne $mons) {
-                foreach ($m in $mons) {
-                    if ($m.IsPrimary) {
-                        $originX = [int]$m.WorkX
-                        $originY = [int]$m.WorkY
-                        break
-                    }
-                }
-            }
-        } catch {}
-
+        $primaryOrigin = Get-PrimaryWorkOrigin
         $fSize = if ($data.PSObject.Properties['folderSize'] -and $null -ne $data.folderSize) { [int]$data.folderSize } else { 100 }
-        $fSize = [Math]::Max(60, [Math]::Min(150, $fSize))
-        $gridScale = [Math]::Max(1.0, [Math]::Round($fSize / 100.0, 2))
+        $fSizeNum = [Math]::Round([Math]::Max(60, [Math]::Min(150, $fSize)) / 100.0, 2)
         $allNames = [string[]](Get-FolderDirectoryNames $data.folders)
         $gridPositions = @{}
 
         for ($i = 0; $i -lt $allNames.Length; $i++) {
-            $fn = $allNames[$i]
-            $gx = $originX + 36 + (($i % 5) * [int][Math]::Round(124 * $gridScale))
-            $gy = $originY + 18 + ([Math]::Floor($i / 5) * [int][Math]::Round(100 * $gridScale))
-            $gridPositions[$fn] = @{ X = [int]$gx; Y = [int]$gy }
-
-            # Keep fallback WindowX/WindowY in Folder.ini aligned with reset grid
-            $iniPath = Join-Path $FolderRoot "$fn\Folder.ini"
-            if (Test-Path -LiteralPath $iniPath) {
-                try {
-                    $raw = Read-IniText $iniPath
-                    $updated = [Regex]::Replace($raw, '(?m)^WindowX=.*$', "WindowX=$gx")
-                    $updated = [Regex]::Replace($updated, '(?m)^WindowY=.*$', "WindowY=$gy")
-                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
-                        Write-IniText $iniPath $updated
-                    }
-                } catch {}
-            }
+            $gridPositions[$allNames[$i]] = Get-DefaultFolderGridPosition $i $fSizeNum $primaryOrigin
         }
 
         Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $gridPositions
