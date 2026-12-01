@@ -379,19 +379,21 @@ function Write-MonitorMetrics {
     }
 }
 
-function Invoke-RainmeterBangs([string[]]$Bangs) {
+function Invoke-RainmeterBangs([string[]]$Bangs, [switch]$Wait) {
     if (!(Test-Path $RainmeterExe) -or $null -eq $Bangs -or $Bangs.Length -eq 0) { return }
     $sb = New-Object System.Text.StringBuilder
     foreach ($bang in $Bangs) {
         if ([string]::IsNullOrEmpty($bang)) { continue }
         if ($sb.Length -gt 0 -and ($sb.Length + $bang.Length) -gt 6000) {
-            Start-Process -FilePath $RainmeterExe -ArgumentList $sb.ToString() -WindowStyle Hidden
+            $p = Start-Process -FilePath $RainmeterExe -ArgumentList $sb.ToString() -WindowStyle Hidden -PassThru
+            if ($Wait -and $null -ne $p) { try { [void]$p.WaitForExit(1500) } catch {} }
             [void]$sb.Clear()
         }
         [void]$sb.Append($bang)
     }
     if ($sb.Length -gt 0) {
-        Start-Process -FilePath $RainmeterExe -ArgumentList $sb.ToString() -WindowStyle Hidden
+        $p = Start-Process -FilePath $RainmeterExe -ArgumentList $sb.ToString() -WindowStyle Hidden -PassThru
+        if ($Wait -and $null -ne $p) { try { [void]$p.WaitForExit(1500) } catch {} }
     }
 }
 
@@ -2491,8 +2493,10 @@ function Show-FolderManager([ref]$Data) {
                 }
             }
         }
+        $createdArr = if ($null -ne $sync.Created) { [string[]]$sync.Created } else { [string[]]@() }
         $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
-        Refresh-Skin $Data.Value -TargetFolders $targets.ToArray() -RemovedFolders $removedArr
+        $createdPos = if ($null -ne $sync.CreatedPositions) { $sync.CreatedPositions } else { @{} }
+        Refresh-Skin $Data.Value -TargetFolders $targets.ToArray() -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos
     }
 
     function script:Clear-Search([bool]$RefreshAfter = $false) {
@@ -2758,8 +2762,10 @@ function Show-FolderManager([ref]$Data) {
             Invoke-RainmeterBangs $bangs.ToArray()
         } else {
             $changedArr = if ($null -ne $sync.Changed) { [string[]]$sync.Changed } else { [string[]]@() }
+            $createdArr = if ($null -ne $sync.Created) { [string[]]$sync.Created } else { [string[]]@() }
             $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
-            Refresh-Skin $Data.Value -TargetFolders $changedArr -RemovedFolders $removedArr
+            $createdPos = if ($null -ne $sync.CreatedPositions) { $sync.CreatedPositions } else { @{} }
+            Refresh-Skin $Data.Value -TargetFolders $changedArr -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos
         }
 
         $folderList.Invalidate()
@@ -4219,10 +4225,12 @@ function Write-Launcher($Data) {
 
     # Read existing WindowX / WindowY positions without deleting active directories
     $existingPos = @{}
+    $existingDirSet = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
     $existingDirs = @(Get-ChildItem -LiteralPath $FolderRoot -Directory -ErrorAction SilentlyContinue)
     foreach ($dir in $existingDirs) {
         $iniFile = Join-Path $dir.FullName "Folder.ini"
         if (Test-Path $iniFile) {
+            [void]$existingDirSet.Add($dir.Name)
             $rawIni = [IO.File]::ReadAllText($iniFile, $Utf8NoBom)
             $wx = $null; $wy = $null
             if ($rawIni -match '(?m)^WindowX=(-?\d+)') { $wx = $matches[1] }
@@ -4295,11 +4303,14 @@ function Write-Launcher($Data) {
     }
 
     $changedFolders = New-Object System.Collections.Generic.List[string]
+    $createdFolders = New-Object System.Collections.Generic.List[string]
+    $createdPositions = @{}
 
     for ($i = 0; $i -lt $folders.Count; $i++) {
         $folder = $folders[$i]
         $folderId = [string]$folder.id
         $folderName = $validNames[$i]
+        $isNewlyCreated = !$existingDirSet.Contains($folderName)
         $folderDir = Join-Path $FolderRoot $folderName
         if (!(Test-Path $folderDir)) {
             New-Item -ItemType Directory -Path $folderDir -Force | Out-Null
@@ -4312,6 +4323,11 @@ function Write-Launcher($Data) {
             $gridScale = [Math]::Max(1.0, $folderSizeNum)
             $x = 36 + (($i % 5) * [int][Math]::Round(124 * $gridScale))
             $y = 18 + ([Math]::Floor($i / 5) * [int][Math]::Round(100 * $gridScale))
+        }
+
+        if ($isNewlyCreated) {
+            [void]$createdFolders.Add($folderName)
+            $createdPositions[$folderName] = @{ X = [int]$x; Y = [int]$y }
         }
 
         $folderLines = New-Object System.Collections.Generic.List[string]
@@ -4544,9 +4560,11 @@ function Write-Launcher($Data) {
     Remove-OrphanedIcons $Data $existingIconPaths
 
     return [pscustomobject]@{
-        Changed = $changedFolders.ToArray()
-        Removed = $removedFolders.ToArray()
-        All     = [string[]]$validNames
+        Changed          = $changedFolders.ToArray()
+        Created          = $createdFolders.ToArray()
+        CreatedPositions = $createdPositions
+        Removed          = $removedFolders.ToArray()
+        All              = [string[]]$validNames
     }
 }
 
@@ -4554,26 +4572,41 @@ function Refresh-Skin {
     param(
         $Data = $null,
         [string[]]$TargetFolders,
-        [string[]]$RemovedFolders = @()
+        [string[]]$RemovedFolders = @(),
+        [string[]]$CreatedFolders = @(),
+        [hashtable]$CreatedPositions = @{}
     )
     if (!(Test-Path $RainmeterExe)) { return }
     if ($null -eq $Data) { $Data = Load-Data }
 
-    $skinName = Split-Path -Leaf $Root
+    $skinName = Get-RootConfigName
+
+    $createdSet = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
+    $createdList = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $CreatedFolders) {
+        foreach ($cf in $CreatedFolders) {
+            if (![string]::IsNullOrEmpty($cf) -and $createdSet.Add($cf)) { [void]$createdList.Add($cf) }
+        }
+    }
+    $created = $createdList.ToArray()
+
     $targetList = New-Object System.Collections.Generic.List[string]
     if ($PSBoundParameters.ContainsKey('TargetFolders')) {
         if ($null -ne $TargetFolders) {
             foreach ($tf in $TargetFolders) {
-                if (![string]::IsNullOrEmpty($tf)) { [void]$targetList.Add($tf) }
+                if (![string]::IsNullOrEmpty($tf) -and !$targetList.Contains($tf)) { [void]$targetList.Add($tf) }
             }
         }
     } else {
         $allNames = Get-FolderDirectoryNames $Data.folders
         if ($null -ne $allNames) {
             foreach ($tf in $allNames) {
-                if (![string]::IsNullOrEmpty($tf)) { [void]$targetList.Add($tf) }
+                if (![string]::IsNullOrEmpty($tf) -and !$targetList.Contains($tf)) { [void]$targetList.Add($tf) }
             }
         }
+    }
+    foreach ($cf in $created) {
+        if (!$targetList.Contains($cf)) { [void]$targetList.Add($cf) }
     }
     $targets = $targetList.ToArray()
 
@@ -4585,35 +4618,81 @@ function Refresh-Skin {
     }
     $removed = $removedList.ToArray()
 
-    # 1. Batch deactivate removed skins and instantly close any open popups on target skins
+    # Keep FolderState.txt in sync so Sync-FolderSkins tracks newly created/removed folders
+    try {
+        $stateFile = Join-Path $Resource "FolderState.txt"
+        $allCurrent = [string[]](Get-FolderDirectoryNames $Data.folders)
+        [IO.File]::WriteAllLines($stateFile, $allCurrent, $Utf8NoBom)
+    } catch {}
+
+    # 1. Batch deactivate removed skins and instantly close any open popups on existing target skins
     $preBangs = New-Object System.Collections.Generic.List[string]
     foreach ($rem in $removed) {
         $preBangs.Add("[!DeactivateConfig `"$skinName\Folders\$rem`"]")
     }
     foreach ($folderName in $targets) {
-        $cfg = "$skinName\Folders\$folderName"
-        $preBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+        if (!$createdSet.Contains($folderName)) {
+            $cfg = "$skinName\Folders\$folderName"
+            $preBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+        }
     }
-    Invoke-RainmeterBangs $preBangs.ToArray()
+    if ($preBangs.Count -gt 0) {
+        Invoke-RainmeterBangs $preBangs.ToArray() -Wait
+    }
+
+    # 2. Rainmeter caches its skin directory index on startup; trigger !RefreshApp whenever
+    #    a brand-new folder directory was created so !ActivateConfig recognizes it immediately.
+    $hasNewFolders = ($created.Length -gt 0)
+    if ($hasNewFolders) {
+        Invoke-RainmeterBangs ([string[]]@("!RefreshApp")) -Wait
+        Start-Sleep -Milliseconds 600
+    }
 
     if ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden) { return }
-    if ($targets.Count -eq 0) { return }
-    Start-Sleep -Milliseconds 60
+    if ($targets.Length -eq 0) { return }
+    if (!$hasNewFolders) {
+        Start-Sleep -Milliseconds 60
+    }
 
-    # 2. Batch activate and refresh target skins from updated Folder.ini
+    # 3. Activate and position/refresh target skins from updated Folder.ini
     $activateBangs = New-Object System.Collections.Generic.List[string]
-    $refreshBangs = New-Object System.Collections.Generic.List[string]
+    $postBangs = New-Object System.Collections.Generic.List[string]
+    $createdActivateBangs = New-Object System.Collections.Generic.List[string]
+    $createdPostBangs = New-Object System.Collections.Generic.List[string]
     foreach ($folderName in $targets) {
         $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
         if (Test-Path $iniPath) {
             $cfg = "$skinName\Folders\$folderName"
             $activateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
-            $refreshBangs.Add("[!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
+            if ($createdSet.Contains($folderName)) {
+                $createdActivateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
+                if ($null -ne $CreatedPositions -and $CreatedPositions.ContainsKey($folderName)) {
+                    $pos = $CreatedPositions[$folderName]
+                    $moveBang = "[!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"][!KeepOnScreen 0 `"$cfg`"]"
+                } else {
+                    $moveBang = "[!Draggable 1 `"$cfg`"][!KeepOnScreen 0 `"$cfg`"]"
+                }
+                $postBangs.Add($moveBang)
+                $createdPostBangs.Add($moveBang)
+            } else {
+                $postBangs.Add("[!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
+            }
         }
     }
-    Invoke-RainmeterBangs $activateBangs.ToArray()
-    Start-Sleep -Milliseconds 40
-    Invoke-RainmeterBangs $refreshBangs.ToArray()
+
+    if ($activateBangs.Count -gt 0) {
+        Invoke-RainmeterBangs $activateBangs.ToArray() -Wait
+        Start-Sleep -Milliseconds $(if ($hasNewFolders) { 180 } else { 40 })
+        Invoke-RainmeterBangs $postBangs.ToArray() -Wait
+    }
+
+    # Safety retry for newly created folders in case Rainmeter took slightly longer to finish !RefreshApp
+    if ($hasNewFolders -and $createdActivateBangs.Count -gt 0) {
+        Start-Sleep -Milliseconds 350
+        Invoke-RainmeterBangs $createdActivateBangs.ToArray() -Wait
+        Start-Sleep -Milliseconds 120
+        Invoke-RainmeterBangs $createdPostBangs.ToArray()
+    }
 }
 
 function Get-RootConfigName {
@@ -4930,7 +5009,7 @@ switch ($Action) {
 Save-Data $data
 $sync = Write-Launcher $data
 if ($Action -in @("ResetLayout", "Initialize")) {
-    Refresh-Skin $data -RemovedFolders $sync.Removed
+    Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
 } else {
-    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
+    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
 }
