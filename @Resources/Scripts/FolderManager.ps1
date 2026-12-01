@@ -1,7 +1,9 @@
 param(
-    [ValidateSet("Initialize","LoadFolders","Manage","ToggleFolders","ShowFolders","HideFolders","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","SetHoverStyle","SetSelectionStyle","ResetLayout","SyncMonitors")]
+    [ValidateSet("Initialize","LoadFolders","Manage","ToggleFolders","ShowFolders","HideFolders","AddFolder","RenameFolder","DeleteFolder","AddShortcut","RemoveShortcut","SetCustomIcon","ReorderShortcut","SetAnimation","SetFolderStyle","SetHoverStyle","SetSelectionStyle","ResetLayout","SyncMonitors","VerifyShortcut")]
     [string]$Action = "Initialize",
     [string]$FolderId = "",
+    [string]$ShortcutId = "",
+    [switch]$LaunchIfValid,
     [int]$FromIndex = -1,
     [int]$ToIndex = -1,
     [ValidateSet("ExpandCollapse","ElasticBounce","SubtlePop","Settle","VerticalBounce","Snap","Slide","Fade","None")]
@@ -14,6 +16,96 @@ param(
     [string]$SelectionStyle = "Default",
     [string]$LauncherConfig = ""
 )
+
+function Test-ShortcutTarget([string]$Path, $ShellCom = $null) {
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return [pscustomobject]@{ IsValid = $false; Reason = "Shortcut path is empty."; MissingPath = "" }
+    }
+    if (!(Test-Path -LiteralPath $Path)) {
+        return [pscustomobject]@{ IsValid = $false; Reason = "The file or folder no longer exists at this location."; MissingPath = $Path }
+    }
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        return [pscustomobject]@{ IsValid = $true; Reason = ""; MissingPath = "" }
+    }
+
+    $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
+    if ($ext -eq ".lnk") {
+        $ownShell = $null
+        $lnk = $null
+        try {
+            $shellToUse = $ShellCom
+            if ($null -eq $shellToUse) {
+                $ownShell = New-Object -ComObject WScript.Shell
+                $shellToUse = $ownShell
+            }
+            $lnk = $shellToUse.CreateShortcut($Path)
+            $target = if ($null -ne $lnk.TargetPath) { $lnk.TargetPath.Trim('"').Trim() } else { "" }
+            if (![string]::IsNullOrWhiteSpace($target) -and ($target -match '^[A-Za-z]:\\' -or $target -match '^\\\\')) {
+                $expanded = [Environment]::ExpandEnvironmentVariables($target)
+                if (!(Test-Path -LiteralPath $expanded)) {
+                    $altFound = $false
+                    if ($expanded -match '(?i)^([A-Za-z]:\\Program Files) \(x86\)(.*)$') {
+                        $altPath = $matches[1] + $matches[2]
+                        if (Test-Path -LiteralPath $altPath) { $altFound = $true }
+                    } elseif ($expanded -match '(?i)^([A-Za-z]:\\Program Files)(\\.*)$') {
+                        $altPath = $matches[1] + " (x86)" + $matches[2]
+                        if (Test-Path -LiteralPath $altPath) { $altFound = $true }
+                    }
+                    if (!$altFound) {
+                        return [pscustomobject]@{ IsValid = $false; Reason = "Shortcut target was moved or uninstalled."; MissingPath = $expanded }
+                    }
+                }
+            }
+        } catch {
+            # If COM lookup fails on an existing .lnk, do not false-positive
+        } finally {
+            if ($null -ne $lnk) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($lnk) }
+            if ($null -ne $ownShell) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($ownShell) }
+        }
+    } elseif ($ext -eq ".url") {
+        try {
+            foreach ($line in (Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue)) {
+                if ($line -match '^URL=(.+)$') {
+                    $urlVal = $matches[1].Trim()
+                    if ($urlVal -match '(?i)^file:///(.+)$') {
+                        $localPath = [Uri]::UnescapeDataString($matches[1]).Replace('/', '\')
+                        if (![string]::IsNullOrWhiteSpace($localPath) -and !(Test-Path -LiteralPath $localPath)) {
+                            return [pscustomobject]@{ IsValid = $false; Reason = "Linked file was moved or deleted."; MissingPath = $localPath }
+                        }
+                    }
+                    break
+                }
+            }
+        } catch {}
+    }
+
+    return [pscustomobject]@{ IsValid = $true; Reason = ""; MissingPath = "" }
+}
+
+# Zero-overhead fast path for valid shortcut launches: skip C# Add-Type compilation completely
+if ($Action -eq "VerifyShortcut" -and !$LaunchIfValid -and ![string]::IsNullOrWhiteSpace($FolderId) -and ![string]::IsNullOrWhiteSpace($ShortcutId)) {
+    try {
+        $fastRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+        $fastDataFile = Join-Path $fastRoot "@Resources\Data.json"
+        if (Test-Path -LiteralPath $fastDataFile) {
+            $fastData = Get-Content -LiteralPath $fastDataFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $fastFolder = @($fastData.folders | Where-Object { [string]$_.id -eq $FolderId })[0]
+            if ($fastFolder) {
+                $fastApp = @($fastFolder.shortcuts | Where-Object { [string]$_.id -eq $ShortcutId })[0]
+                if ($fastApp) {
+                    $fastCheck = Test-ShortcutTarget ([string]$fastApp.path)
+                    if ($fastCheck.IsValid) { exit 0 }
+                } else {
+                    exit 0
+                }
+            } else {
+                exit 0
+            }
+        }
+    } catch {
+        exit 0
+    }
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -53,6 +145,19 @@ public class IconExtractor {
     public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    public static void SetDarkTitleBar(IntPtr hwnd, bool enabled) {
+        if (hwnd == IntPtr.Zero) return;
+        try {
+            int val = enabled ? 1 : 0;
+            if (DwmSetWindowAttribute(hwnd, 20, ref val, sizeof(int)) != 0) {
+                DwmSetWindowAttribute(hwnd, 19, ref val, sizeof(int));
+            }
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0037u);
+        } catch { }
+    }
 
     public static bool FocusWindowByTitle(string title) {
         if (string.IsNullOrEmpty(title)) return false;
@@ -535,6 +640,194 @@ function Save-IconAsPng([string]$SourcePath, [string]$DestinationPath) {
         $bmp.Save($DestinationPath, [Drawing.Imaging.ImageFormat]::Png)
     } finally {
         $bmp.Dispose()
+    }
+}
+
+function New-MissingBadgeBitmap([Drawing.Bitmap]$SourceBmp) {
+    $size = 48
+    $out = New-Object Drawing.Bitmap($size, $size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [Drawing.Graphics]::FromImage($out)
+    try {
+        $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.Clear([Drawing.Color]::Transparent)
+
+        # Draw dimmed source icon (~52% opacity)
+        $cm = New-Object Drawing.Imaging.ColorMatrix
+        $cm.Matrix33 = 0.52
+        $ia = New-Object Drawing.Imaging.ImageAttributes
+        try {
+            $ia.SetColorMatrix($cm, [Drawing.Imaging.ColorMatrixFlag]::Default, [Drawing.Imaging.ColorAdjustType]::Bitmap)
+            $destRect = New-Object Drawing.Rectangle(2, 2, ($size - 4), ($size - 4))
+            $g.DrawImage($SourceBmp, $destRect, 0, 0, $SourceBmp.Width, $SourceBmp.Height, [Drawing.GraphicsUnit]::Pixel, $ia)
+        } finally {
+            $ia.Dispose()
+        }
+
+        # Crisp red circular '!' warning badge in top-right corner
+        $badgeD = 18
+        $bx = $size - $badgeD - 1
+        $by = 1
+        $bgBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(245, 220, 38, 38))
+        $rimPen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(230, 18, 20, 28), 1.5)
+        $whiteBrush = New-Object Drawing.SolidBrush([Drawing.Color]::White)
+        $whitePen = New-Object Drawing.Pen([Drawing.Color]::White, 2.2)
+        $whitePen.StartCap = [Drawing.Drawing2D.LineCap]::Round
+        $whitePen.EndCap = [Drawing.Drawing2D.LineCap]::Round
+        try {
+            $g.FillEllipse($bgBrush, $bx, $by, $badgeD, $badgeD)
+            $g.DrawEllipse($rimPen, $bx, $by, $badgeD, $badgeD)
+            $cx = $bx + ($badgeD / 2.0)
+            $g.DrawLine($whitePen, [float]$cx, [float]($by + 4.5), [float]$cx, [float]($by + 10.0))
+            $g.FillEllipse($whiteBrush, [float]($cx - 1.3), [float]($by + 12.2), [float]2.6, [float]2.6)
+        } finally {
+            $bgBrush.Dispose(); $rimPen.Dispose(); $whiteBrush.Dispose(); $whitePen.Dispose()
+        }
+    } finally {
+        $g.Dispose()
+    }
+    return $out
+}
+
+function Invoke-RelocateShortcut($App) {
+    if ($null -eq $App) { return $false }
+    $dlg = New-Object Windows.Forms.OpenFileDialog
+    try {
+        $dlg.Title = "Locate New Target for '$($App.name)'"
+        $dlg.Filter = "All files (*.*)|*.*"
+        $dlg.DereferenceLinks = $false
+        $dlg.Multiselect = $false
+        $dlg.CheckFileExists = $true
+        $curPath = [string]$App.path
+        if (![string]::IsNullOrWhiteSpace($curPath)) {
+            try {
+                $parentDir = Split-Path -Parent $curPath
+                if (![string]::IsNullOrWhiteSpace($parentDir) -and (Test-Path -LiteralPath $parentDir -PathType Container)) {
+                    $dlg.InitialDirectory = $parentDir
+                }
+            } catch {}
+        }
+        if ($dlg.ShowDialog() -ne "OK") { return $false }
+        $newPath = $dlg.FileName
+        if ([string]::IsNullOrWhiteSpace($newPath) -or !(Test-Path -LiteralPath $newPath)) { return $false }
+
+        $App.path = $newPath
+        $curIcon = if ($App.PSObject.Properties['icon']) { [string]$App.icon } else { "" }
+        if ([string]::IsNullOrWhiteSpace($curIcon) -or $curIcon -like "app_*") {
+            $newIconFile = "app_" + [Guid]::NewGuid().ToString("N") + ".png"
+            Extract-Icon $newPath (Join-Path $IconDir $newIconFile)
+            if ($App.PSObject.Properties['icon']) { $App.icon = $newIconFile }
+            else { $App | Add-Member -NotePropertyName "icon" -NotePropertyValue $newIconFile -Force }
+        }
+        return $true
+    } finally {
+        $dlg.Dispose()
+    }
+}
+
+function Show-BrokenShortcutDialog([string]$AppName, [string]$TargetPath, [string]$Reason = "", [bool]$DarkMode = $true) {
+    $dlg = New-Object Windows.Forms.Form
+    $fTitle = New-Object Drawing.Font("Segoe UI Semibold", 11)
+    $fBody  = New-Object Drawing.Font("Segoe UI", 9.25)
+    $fMono  = New-Object Drawing.Font("Consolas", 8.75)
+    $fBtn   = New-Object Drawing.Font("Segoe UI Semibold", 9)
+    try {
+        $bg      = if ($DarkMode) { [Drawing.Color]::FromArgb(20, 24, 34) } else { [Drawing.Color]::FromArgb(248, 250, 252) }
+        $fg      = if ($DarkMode) { [Drawing.Color]::FromArgb(241, 245, 249) } else { [Drawing.Color]::FromArgb(15, 23, 42) }
+        $muted   = if ($DarkMode) { [Drawing.Color]::FromArgb(148, 163, 184) } else { [Drawing.Color]::FromArgb(100, 116, 139) }
+        $boxBg   = if ($DarkMode) { [Drawing.Color]::FromArgb(14, 17, 25) } else { [Drawing.Color]::White }
+        $danger  = if ($DarkMode) { [Drawing.Color]::FromArgb(248, 113, 113) } else { [Drawing.Color]::FromArgb(220, 38, 38) }
+        $btnBg   = if ($DarkMode) { [Drawing.Color]::FromArgb(35, 42, 59) } else { [Drawing.Color]::FromArgb(226, 232, 240) }
+        $btnBdr  = if ($DarkMode) { [Drawing.Color]::FromArgb(54, 64, 88) } else { [Drawing.Color]::FromArgb(198, 208, 223) }
+        $accBg   = [Drawing.Color]::FromArgb(37, 99, 235)
+        $delBg   = if ($DarkMode) { [Drawing.Color]::FromArgb(52, 24, 32) } else { [Drawing.Color]::FromArgb(254, 226, 226) }
+        $delBdr  = if ($DarkMode) { [Drawing.Color]::FromArgb(120, 46, 62) } else { [Drawing.Color]::FromArgb(248, 113, 113) }
+
+        $dlg.Text = "Broken Shortcut"
+        $dlg.ClientSize = New-Object Drawing.Size(468, 204)
+        $dlg.StartPosition = "CenterScreen"
+        $dlg.FormBorderStyle = "FixedDialog"
+        $dlg.MaximizeBox = $false
+        $dlg.MinimizeBox = $false
+        $dlg.TopMost = $true
+        $dlg.BackColor = $bg
+        $dlg.ForeColor = $fg
+
+        $lblHead = New-Object Windows.Forms.Label
+        $lblHead.Text = "Target not found: $AppName"
+        $lblHead.Location = New-Object Drawing.Point(18, 16)
+        $lblHead.Size = New-Object Drawing.Size(432, 24)
+        $lblHead.Font = $fTitle
+        $lblHead.ForeColor = $danger
+        $lblHead.UseMnemonic = $false
+
+        $lblDesc = New-Object Windows.Forms.Label
+        $lblDesc.Text = if (![string]::IsNullOrWhiteSpace($Reason)) { $Reason } else { "The target file or folder may have been moved or uninstalled." }
+        $lblDesc.Location = New-Object Drawing.Point(18, 44)
+        $lblDesc.Size = New-Object Drawing.Size(432, 34)
+        $lblDesc.Font = $fBody
+        $lblDesc.ForeColor = $muted
+        $lblDesc.UseMnemonic = $false
+
+        $txtPath = New-Object Windows.Forms.TextBox
+        $txtPath.Text = if ([string]::IsNullOrWhiteSpace($TargetPath)) { "(empty path)" } else { $TargetPath }
+        $txtPath.Location = New-Object Drawing.Point(18, 86)
+        $txtPath.Size = New-Object Drawing.Size(432, 46)
+        $txtPath.Multiline = $true
+        $txtPath.ReadOnly = $true
+        $txtPath.BorderStyle = "FixedSingle"
+        $txtPath.Font = $fMono
+        $txtPath.BackColor = $boxBg
+        $txtPath.ForeColor = $fg
+
+        $btnRelocate = New-Object Windows.Forms.Button
+        $btnRelocate.Text = "Relocate..."
+        $btnRelocate.Location = New-Object Drawing.Point(18, 150)
+        $btnRelocate.Size = New-Object Drawing.Size(112, 34)
+        $btnRelocate.Font = $fBtn
+        $btnRelocate.FlatStyle = "Flat"
+        $btnRelocate.BackColor = $accBg
+        $btnRelocate.ForeColor = [Drawing.Color]::White
+        $btnRelocate.FlatAppearance.BorderColor = $accBg
+        $btnRelocate.DialogResult = [Windows.Forms.DialogResult]::Yes
+
+        $btnRemove = New-Object Windows.Forms.Button
+        $btnRemove.Text = "Remove Shortcut"
+        $btnRemove.Location = New-Object Drawing.Point(140, 150)
+        $btnRemove.Size = New-Object Drawing.Size(134, 34)
+        $btnRemove.Font = $fBtn
+        $btnRemove.FlatStyle = "Flat"
+        $btnRemove.BackColor = $delBg
+        $btnRemove.ForeColor = $danger
+        $btnRemove.FlatAppearance.BorderColor = $delBdr
+        $btnRemove.DialogResult = [Windows.Forms.DialogResult]::No
+
+        $btnClose = New-Object Windows.Forms.Button
+        $btnClose.Text = "Close"
+        $btnClose.Location = New-Object Drawing.Point(364, 150)
+        $btnClose.Size = New-Object Drawing.Size(86, 34)
+        $btnClose.Font = $fBtn
+        $btnClose.FlatStyle = "Flat"
+        $btnClose.BackColor = $btnBg
+        $btnClose.ForeColor = $fg
+        $btnClose.FlatAppearance.BorderColor = $btnBdr
+        $btnClose.DialogResult = [Windows.Forms.DialogResult]::Cancel
+
+        $dlg.Controls.AddRange(@($lblHead, $lblDesc, $txtPath, $btnRelocate, $btnRemove, $btnClose))
+        $dlg.AcceptButton = $btnRelocate
+        $dlg.CancelButton = $btnClose
+        $dlg.Add_Shown({
+            [IconExtractor]::SetDarkTitleBar($dlg.Handle, $DarkMode)
+            $dlg.Activate()
+        })
+
+        $res = $dlg.ShowDialog()
+        if ($res -eq [Windows.Forms.DialogResult]::Yes) { return "Relocate" }
+        if ($res -eq [Windows.Forms.DialogResult]::No) { return "Remove" }
+        return "Cancel"
+    } finally {
+        $fTitle.Dispose(); $fBody.Dispose(); $fMono.Dispose(); $fBtn.Dispose()
+        $dlg.Dispose()
     }
 }
 
@@ -1279,14 +1572,9 @@ function Select-Item([string]$Title, [string[]]$Items) {
 
 function Show-FolderManager([ref]$Data) {
     Write-MonitorMetrics
-    $initNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
-    foreach ($fn in $initNames) {
-        $pIni = Join-Path $FolderRoot "$fn\Folder.ini"
-        if ((Test-Path $pIni) -and !(Test-IsUtf16LeBom $pIni)) {
-            $initSync = Write-Launcher $Data.Value
-            Refresh-Skin $Data.Value -TargetFolders $initSync.Changed -RemovedFolders $initSync.Removed -CreatedFolders $initSync.Created -CreatedPositions $initSync.CreatedPositions
-            break
-        }
+    $initSync = Write-Launcher $Data.Value
+    if ($initSync.Changed.Length -gt 0 -or $initSync.Created.Length -gt 0 -or $initSync.Removed.Length -gt 0) {
+        Refresh-Skin $Data.Value -TargetFolders $initSync.Changed -RemovedFolders $initSync.Removed -CreatedFolders $initSync.Created -CreatedPositions $initSync.CreatedPositions
     }
 
     $script:isDarkMode = $true
@@ -1300,6 +1588,8 @@ function Show-FolderManager([ref]$Data) {
     $script:searchQuery = ""
     $script:suppressSearchEvent = $false
     $script:searchMatchCounts = @{}
+    $script:brokenAppMap = @{}
+    $script:brokenFolderCounts = @{}
 
     # --- FONTS (Disposed cleanly on exit) ---
     $fontBase      = New-Object Drawing.Font("Segoe UI", 9.5)
@@ -1671,6 +1961,14 @@ function Show-FolderManager([ref]$Data) {
             }
         }
 
+        $hasBrokenInFolder = $false
+        if (!$isSearchDraw -and $e.Index -lt $foldersArr.Count -and $foldersArr[$e.Index]) {
+            $fidBKey = [string]$foldersArr[$e.Index].id
+            if ($script:brokenFolderCounts.ContainsKey($fidBKey) -and [int]$script:brokenFolderCounts[$fidBKey] -gt 0) {
+                $hasBrokenInFolder = $true
+            }
+        }
+
         $badgeW = 26
         $badgeH = 18
         $badgeX = $e.Bounds.Right - $badgeW - 8
@@ -1684,7 +1982,16 @@ function Show-FolderManager([ref]$Data) {
         } finally { $bb.Dispose(); $bp.Dispose() }
         [Windows.Forms.TextRenderer]::DrawText($g, [string]$badgeVal, $fontBadge, $badgeRect, $badgeFgCol, $folderBadgeFlags)
 
-        $textRect = New-Object Drawing.Rectangle(($e.Bounds.X + 30), $e.Bounds.Y, [Math]::Max(1, $badgeX - ($e.Bounds.X + 34)), $e.Bounds.Height)
+        $textRightEdge = $badgeX - 4
+        if ($hasBrokenInFolder) {
+            $warnDotX = $badgeX - 13
+            $warnDotY = $e.Bounds.Y + [Math]::Floor(($e.Bounds.Height - 7) / 2)
+            $wb = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(239, 68, 68))
+            try { $g.FillEllipse($wb, $warnDotX, $warnDotY, 7, 7) } finally { $wb.Dispose() }
+            $textRightEdge = $warnDotX - 4
+        }
+
+        $textRect = New-Object Drawing.Rectangle(($e.Bounds.X + 30), $e.Bounds.Y, [Math]::Max(1, $textRightEdge - ($e.Bounds.X + 30)), $e.Bounds.Height)
         [Windows.Forms.TextRenderer]::DrawText($g, [string]$folderList.Items[$e.Index], $rowFont, $textRect, $fg, $folderTextFlags)
     })
 
@@ -1901,44 +2208,52 @@ function Show-FolderManager([ref]$Data) {
     $shortcutLbl = New-Object Windows.Forms.Label
     $shortcutLbl.Text = "Shortcut"
     $shortcutLbl.Location = New-Object Drawing.Point(0, 7)
-    $shortcutLbl.Size = New-Object Drawing.Size(52, 20)
+    $shortcutLbl.Size = New-Object Drawing.Size(50, 20)
     $shortcutLbl.Font = $fontCaption
 
-    $shortcutRenameInput = New-InputWrap 54 2 176 28
+    $shortcutRenameInput = New-InputWrap 52 2 142 28
     $shortcutRenameWrap = $shortcutRenameInput.Wrap
     $shortcutRenameBox = $shortcutRenameInput.Box
 
     $shortcutRenameBtn = New-Object ModernButton
     $shortcutRenameBtn.Text = "Save"
-    $shortcutRenameBtn.Location = New-Object Drawing.Point(236, 2)
-    $shortcutRenameBtn.Size = New-Object Drawing.Size(52, 28)
+    $shortcutRenameBtn.Location = New-Object Drawing.Point(199, 2)
+    $shortcutRenameBtn.Size = New-Object Drawing.Size(48, 28)
     $shortcutRenameBtn.CornerRadius = 6
     $shortcutRenameBtn.Font = $fontBtn
 
+    $relocateButton = New-Object ModernButton
+    $relocateButton.Text = "Relocate..."
+    $relocateButton.Location = New-Object Drawing.Point(252, 2)
+    $relocateButton.Size = New-Object Drawing.Size(76, 28)
+    $relocateButton.CornerRadius = 6
+    $relocateButton.Font = $fontBtn
+    $uiToolTip.SetToolTip($relocateButton, "Point this shortcut to a moved or new target file")
+
     $customIconButton = New-Object ModernButton
     $customIconButton.Text = "Change Icon"
-    $customIconButton.Location = New-Object Drawing.Point(294, 2)
-    $customIconButton.Size = New-Object Drawing.Size(92, 28)
+    $customIconButton.Location = New-Object Drawing.Point(333, 2)
+    $customIconButton.Size = New-Object Drawing.Size(86, 28)
     $customIconButton.CornerRadius = 6
     $customIconButton.Font = $fontBtn
 
     $removeButton = New-Object ModernButton
     $removeButton.Text = "Remove"
-    $removeButton.Location = New-Object Drawing.Point(392, 2)
-    $removeButton.Size = New-Object Drawing.Size(70, 28)
+    $removeButton.Location = New-Object Drawing.Point(424, 2)
+    $removeButton.Size = New-Object Drawing.Size(66, 28)
     $removeButton.CornerRadius = 6
     $removeButton.Font = $fontBtn
 
     $jumpToFolderBtn = New-Object ModernButton
     $jumpToFolderBtn.Text = "Open Folder"
-    $jumpToFolderBtn.Location = New-Object Drawing.Point(468, 2)
-    $jumpToFolderBtn.Size = New-Object Drawing.Size(94, 28)
+    $jumpToFolderBtn.Location = New-Object Drawing.Point(495, 2)
+    $jumpToFolderBtn.Size = New-Object Drawing.Size(84, 28)
     $jumpToFolderBtn.CornerRadius = 6
     $jumpToFolderBtn.Font = $fontBtn
     $jumpToFolderBtn.Visible = $false
 
     $shortcutActionsPanel.Controls.AddRange(@(
-        $shortcutLbl, $shortcutRenameWrap, $shortcutRenameBtn, $customIconButton, $removeButton, $jumpToFolderBtn
+        $shortcutLbl, $shortcutRenameWrap, $shortcutRenameBtn, $relocateButton, $customIconButton, $removeButton, $jumpToFolderBtn
     ))
 
     $shortcutBar.Controls.Add($shortcutActionsPanel)
@@ -2531,6 +2846,7 @@ function Show-FolderManager([ref]$Data) {
         $shortcutRenameBox.ForeColor = $t.TextPrimary
 
         Style-Btn $shortcutRenameBtn $t "Secondary" $t.Card
+        Style-Btn $relocateButton $t "Secondary" $t.Card
         Style-Btn $customIconButton $t "Secondary" $t.Card
         Style-Btn $removeButton $t "Danger" $t.Card
         Style-Btn $jumpToFolderBtn $t "Secondary" $t.Card
@@ -2759,7 +3075,14 @@ function Show-FolderManager([ref]$Data) {
             $gridHintLabel.Visible = !$hasAppSel
             if ($hasAppSel) {
                 $shortcutRenameBox.Text = [string]$selCtx.App.name
-                $statusLabel.Text = "In '$($selCtx.Folder.name)' - double-click to launch, click 'Open Folder', or drag to a sidebar folder to move."
+                $isBrokenSel = $script:brokenAppMap.ContainsKey([string]$selCtx.App.id)
+                if ($null -ne $t) { Style-Btn $relocateButton $t $(if ($isBrokenSel) { "Primary" } else { "Secondary" }) $t.Card }
+                if ($isBrokenSel) {
+                    $bInfo = $script:brokenAppMap[[string]$selCtx.App.id]
+                    $statusLabel.Text = "Missing target in '$($selCtx.Folder.name)': $($bInfo.MissingPath) - click 'Relocate...' to fix or 'Remove'."
+                } else {
+                    $statusLabel.Text = "In '$($selCtx.Folder.name)' - double-click to launch, click 'Open Folder', or drag to a sidebar folder to move."
+                }
             } else {
                 if ($grid.Items.Count -eq 0) {
                     $gridHintLabel.Text = "No shortcuts matched '$($script:searchQuery)'."
@@ -2768,14 +3091,26 @@ function Show-FolderManager([ref]$Data) {
                 }
             }
         } elseif ($isInsideFolder) {
-            $hasAppSel = ($grid.SelectedItems.Count -gt 0)
+            $selCtx = Get-SelectedShortcutContext
+            $hasAppSel = ($null -ne $selCtx -and $null -ne $selCtx.App)
             $shortcutActionsPanel.Visible = $hasAppSel
             $jumpToFolderBtn.Visible = $false
             $gridHintLabel.Visible = !$hasAppSel
             if ($hasAppSel) {
-                $shortcutRenameBox.Text = $grid.SelectedItems[0].Text
+                $shortcutRenameBox.Text = [string]$selCtx.App.name
+                $isBrokenSel = $script:brokenAppMap.ContainsKey([string]$selCtx.App.id)
+                if ($null -ne $t) { Style-Btn $relocateButton $t $(if ($isBrokenSel) { "Primary" } else { "Secondary" }) $t.Card }
+                if ($isBrokenSel) {
+                    $bInfo = $script:brokenAppMap[[string]$selCtx.App.id]
+                    $statusLabel.Text = "Missing target: $($bInfo.MissingPath) - click 'Relocate...' to fix or 'Remove'."
+                }
             } else {
-                $gridHintLabel.Text = "Drag shortcuts to reorder, drag to sidebar to move, or drop files from Explorer."
+                $bCnt = if ($script:brokenFolderCounts.ContainsKey($script:selectedFolderId)) { [int]$script:brokenFolderCounts[$script:selectedFolderId] } else { 0 }
+                if ($bCnt -gt 0) {
+                    $gridHintLabel.Text = "$bCnt missing shortcut target(s) in this folder. Click one to Relocate or Remove, or double-click to resolve."
+                } else {
+                    $gridHintLabel.Text = "Drag shortcuts to reorder, drag to sidebar to move, or drop files from Explorer."
+                }
             }
         } else {
             $shortcutActionsPanel.Visible = $false
@@ -2909,6 +3244,32 @@ function Show-FolderManager([ref]$Data) {
         $foldersArr = @($Data.Value.folders)
         $folderCountLabel.Text = "$($foldersArr.Count)"
         $script:searchMatchCounts = @{}
+        $script:brokenAppMap = @{}
+        $script:brokenFolderCounts = @{}
+
+        $scanShell = $null
+        try {
+            foreach ($f in $foldersArr) {
+                $fidScan = [string]$f.id
+                $bCnt = 0
+                foreach ($s in @($f.shortcuts)) {
+                    $sp = [string]$s.path
+                    if ($null -eq $scanShell -and ![string]::IsNullOrWhiteSpace($sp) -and $sp.EndsWith(".lnk", [StringComparison]::OrdinalIgnoreCase)) {
+                        $scanShell = New-Object -ComObject WScript.Shell
+                    }
+                    $chk = Test-ShortcutTarget $sp $scanShell
+                    if (!$chk.IsValid) {
+                        $script:brokenAppMap[[string]$s.id] = $chk
+                        $bCnt++
+                    }
+                }
+                if ($bCnt -gt 0) { $script:brokenFolderCounts[$fidScan] = $bCnt }
+            }
+        } finally {
+            if ($null -ne $scanShell) {
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($scanShell)
+            }
+        }
 
         $folderList.BeginUpdate()
         $folderList.Items.Clear()
@@ -2961,19 +3322,32 @@ function Show-FolderManager([ref]$Data) {
                         $iconName = [string]$s.icon
                         $iconPath = Join-Path $IconDir $iconName
                         if (!$iconName -or !(Test-Path $iconPath)) { $iconPath = Join-Path $IconDir "app_default.png" }
-                        $imgKey = "app_" + [string]$s.id
+                        $isMissing = $script:brokenAppMap.ContainsKey([string]$s.id)
+                        $imgKey = if ($isMissing) { "app_miss_" + [string]$s.id } else { "app_" + [string]$s.id }
                         if ((Test-Path $iconPath) -and !$grid.LargeImageList.Images.ContainsKey($imgKey)) {
                             try {
                                 $sImg = Load-UnlockedImage $iconPath
                                 try {
-                                    $grid.LargeImageList.Images.Add($imgKey, $sImg)
+                                    if ($isMissing) {
+                                        $badged = New-MissingBadgeBitmap $sImg
+                                        try { $grid.LargeImageList.Images.Add($imgKey, $badged) } finally { $badged.Dispose() }
+                                    } else {
+                                        $grid.LargeImageList.Images.Add($imgKey, $sImg)
+                                    }
                                 } finally {
                                     $sImg.Dispose()
                                 }
                             } catch {}
                         }
-                        $item = New-Object Windows.Forms.ListViewItem("$sname ($fname)")
-                        $item.ToolTipText = "Folder: $fname`r`nPath: $spath"
+                        $displayLabel = if ($isMissing) { "$sname ($fname) [Missing]" } else { "$sname ($fname)" }
+                        $item = New-Object Windows.Forms.ListViewItem($displayLabel)
+                        if ($isMissing) {
+                            $bInfo = $script:brokenAppMap[[string]$s.id]
+                            $item.ToolTipText = "TARGET MISSING - $($bInfo.Reason)`r`nFolder: $fname`r`nPath: $spath"
+                            if ($null -ne $script:currentTheme) { $item.ForeColor = $script:currentTheme.DangerText }
+                        } else {
+                            $item.ToolTipText = "Folder: $fname`r`nPath: $spath"
+                        }
                         $item.Tag = [pscustomobject]@{
                             IsSearchResult = $true
                             FolderId       = $fid
@@ -3006,7 +3380,8 @@ function Show-FolderManager([ref]$Data) {
                     }
                 }
                 $item = New-Object Windows.Forms.ListViewItem([string]$f.name)
-                $item.ToolTipText = "$(@($f.shortcuts).Count) shortcut(s)"
+                $fBroken = if ($script:brokenFolderCounts.ContainsKey([string]$f.id)) { [int]$script:brokenFolderCounts[[string]$f.id] } else { 0 }
+                $item.ToolTipText = if ($fBroken -gt 0) { "$(@($f.shortcuts).Count) shortcut(s) - $fBroken missing target(s)" } else { "$(@($f.shortcuts).Count) shortcut(s)" }
                 $item.Tag = [string]$f.id
                 $item.ImageKey = $imgKey
                 [void]$grid.Items.Add($item)
@@ -3026,19 +3401,32 @@ function Show-FolderManager([ref]$Data) {
                 $iconName = [string]$s.icon
                 $iconPath = Join-Path $IconDir $iconName
                 if (!$iconName -or !(Test-Path $iconPath)) { $iconPath = Join-Path $IconDir "app_default.png" }
-                $imgKey = "app_" + [string]$s.id
+                $isMissing = $script:brokenAppMap.ContainsKey([string]$s.id)
+                $imgKey = if ($isMissing) { "app_miss_" + [string]$s.id } else { "app_" + [string]$s.id }
                 if ((Test-Path $iconPath) -and !$grid.LargeImageList.Images.ContainsKey($imgKey)) {
                     try {
                         $sImg = Load-UnlockedImage $iconPath
                         try {
-                            $grid.LargeImageList.Images.Add($imgKey, $sImg)
+                            if ($isMissing) {
+                                $badged = New-MissingBadgeBitmap $sImg
+                                try { $grid.LargeImageList.Images.Add($imgKey, $badged) } finally { $badged.Dispose() }
+                            } else {
+                                $grid.LargeImageList.Images.Add($imgKey, $sImg)
+                            }
                         } finally {
                             $sImg.Dispose()
                         }
                     } catch {}
                 }
-                $item = New-Object Windows.Forms.ListViewItem([string]$s.name)
-                $item.ToolTipText = [string]$s.path
+                $displayLabel = if ($isMissing) { "$([string]$s.name) [Missing]" } else { [string]$s.name }
+                $item = New-Object Windows.Forms.ListViewItem($displayLabel)
+                if ($isMissing) {
+                    $bInfo = $script:brokenAppMap[[string]$s.id]
+                    $item.ToolTipText = "TARGET MISSING - $($bInfo.Reason)`r`n$([string]$s.path)"
+                    if ($null -ne $script:currentTheme) { $item.ForeColor = $script:currentTheme.DangerText }
+                } else {
+                    $item.ToolTipText = [string]$s.path
+                }
                 $item.Tag = [string]$s.id
                 $item.ImageKey = $imgKey
                 [void]$grid.Items.Add($item)
@@ -3155,12 +3543,37 @@ function Show-FolderManager([ref]$Data) {
         Update-FolderCard
     })
 
+    function script:Launch-OrResolveShortcut($FolderObj, $ShortcutObj) {
+        if (!$FolderObj -or !$ShortcutObj) { return }
+        $chk = Test-ShortcutTarget ([string]$ShortcutObj.path)
+        if ($chk.IsValid) {
+            Start-Process ([string]$ShortcutObj.path)
+            return
+        }
+        $choice = Show-BrokenShortcutDialog ([string]$ShortcutObj.name) ([string]$ShortcutObj.path) $chk.Reason $script:isDarkMode
+        if ($choice -eq "Relocate") {
+            if (Invoke-RelocateShortcut $ShortcutObj) {
+                Commit-ManagerChanges
+                Refresh-UI
+                $statusLabel.Text = "Relocated '$($ShortcutObj.name)' to '$($ShortcutObj.path)'."
+            }
+        } elseif ($choice -eq "Remove") {
+            $rmId = [string]$ShortcutObj.id
+            $FolderObj.shortcuts = @($FolderObj.shortcuts | Where-Object { [string]$_.id -ne $rmId })
+            Commit-ManagerChanges
+            Refresh-UI
+            $statusLabel.Text = "Removed broken shortcut '$($ShortcutObj.name)' from '$($FolderObj.name)'."
+        } else {
+            $statusLabel.Text = "Missing target: $($chk.MissingPath)"
+        }
+    }
+
     $grid.Add_DoubleClick({
         if ($grid.SelectedItems.Count -eq 0) { return }
         if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
             $selCtx = Get-SelectedShortcutContext
-            if ($selCtx -and $selCtx.App -and (Test-Path -LiteralPath ([string]$selCtx.App.path))) {
-                Start-Process ([string]$selCtx.App.path)
+            if ($selCtx -and $selCtx.Folder -and $selCtx.App) {
+                Launch-OrResolveShortcut $selCtx.Folder $selCtx.App
             }
         } elseif ([string]::IsNullOrEmpty($script:selectedFolderId)) {
             $script:selectedFolderId = [string]$grid.SelectedItems[0].Tag
@@ -3169,7 +3582,9 @@ function Show-FolderManager([ref]$Data) {
         } else {
             $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
             $shortcut = @($folder.shortcuts | Where-Object { [string]$_.id -eq [string]$grid.SelectedItems[0].Tag })[0]
-            if ($shortcut -and (Test-Path -LiteralPath ([string]$shortcut.path))) { Start-Process ([string]$shortcut.path) }
+            if ($folder -and $shortcut) {
+                Launch-OrResolveShortcut $folder $shortcut
+            }
         }
     })
 
@@ -3354,6 +3769,16 @@ function Show-FolderManager([ref]$Data) {
 
     $clearTintBtn.Add_Click({
         Apply-FolderTint ""
+    })
+
+    $relocateButton.Add_Click({
+        $selCtx = Get-SelectedShortcutContext
+        if (!$selCtx -or !$selCtx.App) { return }
+        if (Invoke-RelocateShortcut $selCtx.App) {
+            Commit-ManagerChanges
+            Refresh-UI
+            $statusLabel.Text = "Updated target for '$($selCtx.App.name)' to '$($selCtx.App.path)'."
+        }
     })
 
     $customIconButton.Add_Click({
@@ -4443,7 +4868,9 @@ function Write-Launcher($Data) {
     $changedFolders = New-Object System.Collections.Generic.List[string]
     $createdFolders = New-Object System.Collections.Generic.List[string]
     $createdPositions = @{}
-
+    $invCulture = [System.Globalization.CultureInfo]::InvariantCulture
+    $targetCheckShell = $null
+    try {
     for ($i = 0; $i -lt $folders.Count; $i++) {
         $folder = $folders[$i]
         $folderId = [string]$folder.id
@@ -4526,6 +4953,15 @@ function Write-Launcher($Data) {
         $panelW = (2 * $padX) + ($appCols * $cellW)
         $panelH = $padY + ($rows * $cellH) + $bottomPad
 
+        $appTargetChecks = New-Object object[] $apps.Count
+        for ($j = 0; $j -lt $apps.Count; $j++) {
+            $sp = [string]$apps[$j].path
+            if ($null -eq $targetCheckShell -and ![string]::IsNullOrWhiteSpace($sp) -and $sp.EndsWith(".lnk", [StringComparison]::OrdinalIgnoreCase)) {
+                $targetCheckShell = New-Object -ComObject WScript.Shell
+            }
+            $appTargetChecks[$j] = Test-ShortcutTarget $sp $targetCheckShell
+        }
+
         $folderLines.Add("AppCount=$($apps.Count)")
         $folderLines.Add("PanelWidth=$panelW")
         $folderLines.Add("PanelHeight=$panelH")
@@ -4538,6 +4974,11 @@ function Write-Launcher($Data) {
         $folderLines.Add("IconSize=$iconSize")
         $folderLines.Add("LabelOffset=$labelOffset")
         $folderLines.Add("FolderPath=#CURRENTCONFIGDIR#")
+        for ($j = 0; $j -lt $apps.Count; $j++) {
+            $mFlag = if ($appTargetChecks[$j].IsValid) { 0 } else { 1 }
+            $folderLines.Add("AppMissing_${j}=$mFlag")
+            $folderLines.Add("AppId_${j}=$([string]$apps[$j].id)")
+        }
         $folderLines.Add("")
         $folderLines.Add("@Include=#@#FolderTemplate.inc")
         $folderLines.Add("")
@@ -4638,6 +5079,8 @@ function Write-Launcher($Data) {
             $iconName = [string]$app.icon
             if (!$iconName -or !$iconSet.Contains($iconName)) { $iconName = "app_default.png" }
             $path = Escape-Ini ([string]$app.path)
+            $tChk = $appTargetChecks[$j]
+            $isAppMissing = !$tChk.IsValid
 
             $folderLines.Add("[AppIcon_${j}]")
             $folderLines.Add("Meter=Image")
@@ -4647,12 +5090,41 @@ function Write-Launcher($Data) {
             $folderLines.Add("Y=(#PanelY# + $relIconY)")
             $folderLines.Add("W=$iconSize")
             $folderLines.Add("H=$iconSize")
-            $folderLines.Add("ImageAlpha=#AnimAlpha#")
+            if ($isAppMissing) {
+                $folderLines.Add("ImageAlpha=(Round(110 * #AnimAlpha# / 255))")
+            } else {
+                $folderLines.Add("ImageAlpha=#AnimAlpha#")
+            }
             $folderLines.Add("PreserveAspectRatio=1")
             $folderLines.Add("DynamicVariables=1")
             $folderLines.Add("Hidden=1")
             $folderLines.Add("TransformationMatrix=#PanelMatrix#")
             $folderLines.Add("")
+
+            if ($isAppMissing) {
+                $badgeSize = [Math]::Max(13, [int][Math]::Round(15 * $popupSizeNum))
+                $relBadgeX = $relIconX + $iconSize - [int][Math]::Round($badgeSize * 0.65)
+                $relBadgeY = $relIconY - [int][Math]::Round($badgeSize * 0.25)
+                $bR     = ([Math]::Round($badgeSize / 2.0, 2)).ToString($invCulture)
+                $barTop = ([Math]::Round($badgeSize * 0.24, 2)).ToString($invCulture)
+                $barBot = ([Math]::Round($badgeSize * 0.56, 2)).ToString($invCulture)
+                $barW   = ([Math]::Round([Math]::Max(1.5, $badgeSize * 0.125), 2)).ToString($invCulture)
+                $dotY   = ([Math]::Round($badgeSize * 0.76, 2)).ToString($invCulture)
+                $dotR   = ([Math]::Round([Math]::Max(0.95, $badgeSize * 0.072), 2)).ToString($invCulture)
+
+                $folderLines.Add("[AppMissingBadge_${j}]")
+                $folderLines.Add("Meter=Shape")
+                $folderLines.Add("Group=PanelContent")
+                $folderLines.Add("X=(#PanelX# + $relBadgeX)")
+                $folderLines.Add("Y=(#PanelY# + $relBadgeY)")
+                $folderLines.Add("Shape=Ellipse $bR,$bR,$bR,$bR | Fill Color 220,38,38,#AnimAlpha# | StrokeWidth 1.2 | Stroke Color 20,22,30,(Round(230 * #AnimAlpha# / 255))")
+                $folderLines.Add("Shape2=Line $bR,$barTop,$bR,$barBot | StrokeWidth $barW | StrokeStartCap Round | StrokeEndCap Round | Stroke Color 255,255,255,#AnimAlpha#")
+                $folderLines.Add("Shape3=Ellipse $bR,$dotY,$dotR,$dotR | Fill Color 255,255,255,#AnimAlpha# | StrokeWidth 0")
+                $folderLines.Add("DynamicVariables=1")
+                $folderLines.Add("Hidden=1")
+                $folderLines.Add("TransformationMatrix=#PanelMatrix#")
+                $folderLines.Add("")
+            }
 
             $folderLines.Add("[AppLabel_${j}]")
             $folderLines.Add("Meter=String")
@@ -4665,7 +5137,11 @@ function Write-Launcher($Data) {
             $folderLines.Add("FontFace=Segoe UI")
             $folderLines.Add("FontSize=$appFontSize")
             $folderLines.Add("FontWeight=400")
-            $folderLines.Add("FontColor=255,255,255,#AnimAlpha#")
+            if ($isAppMissing) {
+                $folderLines.Add("FontColor=255,152,152,#AnimAlpha#")
+            } else {
+                $folderLines.Add("FontColor=255,255,255,#AnimAlpha#")
+            }
             $folderLines.Add("StringAlign=Center")
             $folderLines.Add("StringEffect=Border")
             $folderLines.Add("FontEffectColor=0,0,0,(Round(220 * #AnimAlpha# / 255))")
@@ -4688,10 +5164,20 @@ function Write-Launcher($Data) {
             $folderLines.Add("DynamicVariables=1")
             $folderLines.Add("Hidden=1")
             $folderLines.Add("MouseActionCursorName=HAND")
+            if ($isAppMissing) {
+                $missTip = Escape-Ini ("Target not found: " + $tChk.MissingPath + " (Double-click to relocate or remove)")
+                $folderLines.Add("ToolTipTitle=Broken Shortcut")
+                $folderLines.Add("ToolTipIcon=Warning")
+                $folderLines.Add("ToolTipText=$missTip")
+            }
             $folderLines.Add('MouseOverAction=[!CommandMeasure MeasureToggle "HoverApp(' + $j + ')"]')
             $folderLines.Add('MouseLeaveAction=[!CommandMeasure MeasureToggle "UnhoverApp(' + $j + ')"]')
             $folderLines.Add('LeftMouseUpAction=[!CommandMeasure MeasureToggle "SelectApp(' + $j + ')"]')
-            $folderLines.Add('LeftMouseDoubleClickAction=["' + $path + '"][!CommandMeasure MeasureToggle "ClosePanel()"]')
+            if ($isAppMissing) {
+                $folderLines.Add('LeftMouseDoubleClickAction=[!CommandMeasure MeasureToggle "LaunchMissingApp(' + $j + ')"]')
+            } else {
+                $folderLines.Add('LeftMouseDoubleClickAction=["' + $path + '"][!CommandMeasure MeasureToggle "OnAppLaunched(' + $j + ')"]')
+            }
             $folderLines.Add("")
         }
 
@@ -4707,6 +5193,11 @@ function Write-Launcher($Data) {
         if ($needsWrite) {
             Write-IniText $iniTarget $newContent
             [void]$changedFolders.Add($folderName)
+        }
+    }
+    } finally {
+        if ($null -ne $targetCheckShell) {
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($targetCheckShell)
         }
     }
 
@@ -5098,6 +5589,43 @@ if ($Action -eq "Manage") {
 
 $data = Load-Data
 switch ($Action) {
+    "VerifyShortcut" {
+        if ([string]::IsNullOrWhiteSpace($FolderId) -or [string]::IsNullOrWhiteSpace($ShortcutId)) { exit 0 }
+        $folder = @($data.folders | Where-Object { [string]$_.id -eq $FolderId })[0]
+        if (!$folder) { exit 0 }
+        $app = @($folder.shortcuts | Where-Object { [string]$_.id -eq $ShortcutId })[0]
+        if (!$app) { exit 0 }
+
+        $chk = Test-ShortcutTarget ([string]$app.path)
+        if ($chk.IsValid) {
+            if ($LaunchIfValid) {
+                try { Start-Process -FilePath ([string]$app.path) } catch {}
+                $sync = Write-Launcher $data
+                if ($sync.Changed.Length -gt 0) {
+                    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+                }
+            }
+            exit 0
+        }
+
+        $isDark = if ($data.PSObject.Properties['darkMode'] -and $null -ne $data.darkMode) { [bool]$data.darkMode } else { $true }
+        $choice = Show-BrokenShortcutDialog ([string]$app.name) ([string]$app.path) $chk.Reason $isDark
+        if ($choice -eq "Relocate") {
+            if (Invoke-RelocateShortcut $app) {
+                Save-Data $data
+            }
+        } elseif ($choice -eq "Remove") {
+            $folder.shortcuts = @($folder.shortcuts | Where-Object { [string]$_.id -ne $ShortcutId })
+            Save-Data $data
+        }
+
+        # Always sync Folder.ini so newly broken shortcuts immediately show the red missing badge on desktop
+        $sync = Write-Launcher $data
+        if ($sync.Changed.Length -gt 0 -or $sync.Created.Length -gt 0 -or $sync.Removed.Length -gt 0) {
+            Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+        }
+        exit 0
+    }
     "LoadFolders" { Sync-FolderSkins $data; exit 0 }
     "ToggleFolders" {
         $curHidden = ($data.PSObject.Properties['foldersHidden'] -and [bool]$data.foldersHidden)
