@@ -305,8 +305,8 @@ function Get-FolderTintPalette([string]$AccentHex) {
 
 function Write-MonitorMetrics {
     try {
-        $mons = @([MonitorMetricsHelper]::GetMonitors())
-        if ($mons.Count -eq 0) { return }
+        $mons = [MonitorMetricsHelper]::GetMonitors()
+        if ($null -eq $mons -or $mons.Length -eq 0) { return }
         $awareness = [MonitorMetricsHelper]::GetRainmeterDpiAwareness()
         $primaryDpi = 96
         foreach ($m in $mons) {
@@ -341,7 +341,7 @@ function Write-MonitorMetrics {
 }
 
 function Invoke-RainmeterBangs([string[]]$Bangs) {
-    if (!(Test-Path $RainmeterExe) -or !$Bangs -or $Bangs.Count -eq 0) { return }
+    if (!(Test-Path $RainmeterExe) -or $null -eq $Bangs -or $Bangs.Length -eq 0) { return }
     $sb = New-Object System.Text.StringBuilder
     foreach ($bang in $Bangs) {
         if ([string]::IsNullOrEmpty($bang)) { continue }
@@ -381,9 +381,13 @@ function Save-IconAsPng([string]$SourcePath, [string]$DestinationPath) {
 }
 
 function Add-ShortcutsToFolder($Folder, [string[]]$Paths) {
-    if (!$Folder -or !$Paths -or $Paths.Count -eq 0) { return 0 }
+    if (!$Folder -or $null -eq $Paths -or $Paths.Length -eq 0) { return 0 }
     $list = New-Object System.Collections.Generic.List[object]
-    foreach ($existing in @($Folder.shortcuts)) { [void]$list.Add($existing) }
+    if ($null -ne $Folder.shortcuts) {
+        foreach ($existing in $Folder.shortcuts) {
+            if ($null -ne $existing) { [void]$list.Add($existing) }
+        }
+    }
 
     $shell = $null
     $added = 0
@@ -412,7 +416,7 @@ function Add-ShortcutsToFolder($Folder, [string[]]$Paths) {
     }
 
     if ($added -gt 0) {
-        $Folder.shortcuts = @($list)
+        $Folder.shortcuts = $list.ToArray()
     }
     return $added
 }
@@ -2426,12 +2430,14 @@ function Show-FolderManager([ref]$Data) {
         Save-Data $Data.Value
         $sync = Write-Launcher $Data.Value
         $targets = New-Object System.Collections.Generic.List[string]
-        foreach ($name in @($sync.Changed)) {
-            if (!$targets.Contains($name)) { [void]$targets.Add($name) }
+        if ($null -ne $sync.Changed) {
+            foreach ($name in $sync.Changed) {
+                if (![string]::IsNullOrEmpty($name) -and !$targets.Contains($name)) { [void]$targets.Add($name) }
+            }
         }
         if (![string]::IsNullOrEmpty($ForceFolderId)) {
             $foldersArr = @($Data.Value.folders)
-            $dirNames = @(Get-FolderDirectoryNames $foldersArr)
+            $dirNames = [string[]](Get-FolderDirectoryNames $foldersArr)
             for ($i = 0; $i -lt $foldersArr.Count; $i++) {
                 if ([string]$foldersArr[$i].id -eq $ForceFolderId) {
                     if (!$targets.Contains($dirNames[$i])) { [void]$targets.Add($dirNames[$i]) }
@@ -2439,7 +2445,8 @@ function Show-FolderManager([ref]$Data) {
                 }
             }
         }
-        Refresh-Skin $Data.Value -TargetFolders @($targets) -RemovedFolders @($sync.Removed)
+        $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
+        Refresh-Skin $Data.Value -TargetFolders $targets.ToArray() -RemovedFolders $removedArr
     }
 
     function script:Clear-Search([bool]$RefreshAfter = $false) {
@@ -2671,7 +2678,7 @@ function Show-FolderManager([ref]$Data) {
         else { $folder | Add-Member -NotePropertyName "accentColor" -NotePropertyValue $norm -Force }
 
         $foldersArr = @($Data.Value.folders)
-        $dirNames = @(Get-FolderDirectoryNames $foldersArr)
+        $dirNames = [string[]](Get-FolderDirectoryNames $foldersArr)
         $folderDirName = ""
         for ($i = 0; $i -lt $foldersArr.Count; $i++) {
             if ([string]$foldersArr[$i].id -eq [string]$folder.id) {
@@ -2702,9 +2709,11 @@ function Show-FolderManager([ref]$Data) {
                 $bangs.Add("[!SetVariable $key `"$val`" `"$cfg`"]")
             }
             $bangs.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
-            Invoke-RainmeterBangs @($bangs)
+            Invoke-RainmeterBangs $bangs.ToArray()
         } else {
-            Refresh-Skin $Data.Value -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+            $changedArr = if ($null -ne $sync.Changed) { [string[]]$sync.Changed } else { [string[]]@() }
+            $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
+            Refresh-Skin $Data.Value -TargetFolders $changedArr -RemovedFolders $removedArr
         }
 
         $folderList.Invalidate()
@@ -3047,7 +3056,8 @@ function Show-FolderManager([ref]$Data) {
             $dialog.DereferenceLinks = $false
             $dialog.Multiselect = $true
             if ($dialog.ShowDialog() -ne "OK") { return }
-            $added = Add-ShortcutsToFolder $folder @($dialog.FileNames)
+            $selectedPaths = [string[]]$dialog.FileNames
+            $added = Add-ShortcutsToFolder $folder $selectedPaths
             if ($added -gt 0) {
                 Commit-ManagerChanges
                 Refresh-UI
@@ -3231,7 +3241,7 @@ function Show-FolderManager([ref]$Data) {
 
             $showDeckVal = if ($chosenStyle -eq "StackedDeck") { "1" } else { "0" }
             $skinName = Split-Path -Leaf $Root
-            $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+            $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
 
             $allHaveLiveVar = ($folderNames.Count -gt 0)
             foreach ($folderName in $folderNames) {
@@ -3259,7 +3269,7 @@ function Show-FolderManager([ref]$Data) {
                     $bangList.Add("[$meterBang FolderStackDeck `"$cfg`"]")
                     $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
                 }
-                Invoke-RainmeterBangs @($bangList)
+                Invoke-RainmeterBangs $bangList.ToArray()
             } else {
                 Commit-ManagerChanges
             }
@@ -3282,7 +3292,7 @@ function Show-FolderManager([ref]$Data) {
             else { $Data.Value | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue $chosenHover -Force }
 
             $skinName = Split-Path -Leaf $Root
-            $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+            $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
 
             $allHaveHoverVar = ($folderNames.Count -gt 0)
             foreach ($folderName in $folderNames) {
@@ -3306,7 +3316,7 @@ function Show-FolderManager([ref]$Data) {
                     $bangList.Add("[!SetVariable HoverStyle `"$chosenHover`" `"$cfg`"]")
                     $bangList.Add("[!HideMeterGroup HoverMeters `"$cfg`"][!Redraw `"$cfg`"]")
                 }
-                Invoke-RainmeterBangs @($bangList)
+                Invoke-RainmeterBangs $bangList.ToArray()
             } else {
                 Commit-ManagerChanges
             }
@@ -3328,7 +3338,7 @@ function Show-FolderManager([ref]$Data) {
             else { $Data.Value | Add-Member -NotePropertyName "selectionStyle" -NotePropertyValue $chosenSel -Force }
 
             $skinName = Split-Path -Leaf $Root
-            $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+            $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
 
             $allHaveSelVar = ($folderNames.Count -gt 0)
             foreach ($folderName in $folderNames) {
@@ -3353,7 +3363,7 @@ function Show-FolderManager([ref]$Data) {
                     $bangList.Add("[!SetVariable SelectionStyle `"$chosenSel`" `"$cfg`"]")
                     $bangList.Add("[!Redraw `"$cfg`"]")
                 }
-                Invoke-RainmeterBangs @($bangList)
+                Invoke-RainmeterBangs $bangList.ToArray()
             } else {
                 Commit-ManagerChanges
             }
@@ -3377,7 +3387,7 @@ function Show-FolderManager([ref]$Data) {
             Save-Data $Data.Value
 
             $skinName = Split-Path -Leaf $Root
-            $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+            $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
             $bangList = New-Object System.Collections.Generic.List[string]
 
             foreach ($folderName in $folderNames) {
@@ -3392,7 +3402,7 @@ function Show-FolderManager([ref]$Data) {
                 $bangList.Add("[!SetVariable AnimStyle `"$chosenAnim`" `"$skinName\Folders\$folderName`"]")
             }
 
-            Invoke-RainmeterBangs @($bangList)
+            Invoke-RainmeterBangs $bangList.ToArray()
             Sync-AppearanceSelections
             $statusLabel.Text = "Applied '$chosenAnim' animation to all folders."
         })
@@ -3431,7 +3441,7 @@ function Show-FolderManager([ref]$Data) {
     $script:lastSizePush = [DateTime]::MinValue
 
     function script:Test-AllFoldersHaveSizeVars {
-        $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+        $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
         if ($folderNames.Count -eq 0) { return $false }
         foreach ($folderName in $folderNames) {
             $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
@@ -3465,7 +3475,7 @@ function Show-FolderManager([ref]$Data) {
 
         $fScaleStr = [Math]::Round($fSize / 100.0, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture)
         $skinName = Split-Path -Leaf $Root
-        $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+        $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
         $bangList = New-Object System.Collections.Generic.List[string]
 
         if ($Persist) {
@@ -3491,7 +3501,7 @@ function Show-FolderManager([ref]$Data) {
             $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
         }
 
-        Invoke-RainmeterBangs @($bangList)
+        Invoke-RainmeterBangs $bangList.ToArray()
     }
 
     $folderSizeSlider.Add_ValueChanged({
@@ -3557,7 +3567,7 @@ function Show-FolderManager([ref]$Data) {
         $prevAlpha = [int][Math]::Round(255 * ($pOp / 100.0))
 
         $skinName = Split-Path -Leaf $Root
-        $folderNames = @(Get-FolderDirectoryNames $Data.Value.folders)
+        $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
         $bangList = New-Object System.Collections.Generic.List[string]
 
         if ($Persist) {
@@ -3592,7 +3602,7 @@ function Show-FolderManager([ref]$Data) {
             $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
         }
 
-        Invoke-RainmeterBangs @($bangList)
+        Invoke-RainmeterBangs $bangList.ToArray()
     }
 
     $folderOpSlider.Add_ValueChanged({
@@ -3798,7 +3808,7 @@ function Show-FolderManager([ref]$Data) {
                 $item = $list[$fromIdx]
                 $list.RemoveAt($fromIdx)
                 $list.Insert($toIdx, $item)
-                $folder.shortcuts = @($list)
+                $folder.shortcuts = $list.ToArray()
 
                 script:Commit-ManagerChanges
                 script:Refresh-UI
@@ -3809,7 +3819,8 @@ function Show-FolderManager([ref]$Data) {
 
         # Case 2: Dropping external files/shortcuts from Windows Explorer
         if ($e.Data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
-            $paths = @($e.Data.GetData([Windows.Forms.DataFormats]::FileDrop))
+            $rawDrop = $e.Data.GetData([Windows.Forms.DataFormats]::FileDrop)
+            $paths = if ($null -ne $rawDrop) { [string[]]$rawDrop } else { [string[]]@() }
             $added = Add-ShortcutsToFolder $folder $paths
             if ($added -gt 0) {
                 script:Commit-ManagerChanges
@@ -3858,7 +3869,8 @@ function Show-FolderManager([ref]$Data) {
 
         # Case 2: Dropping external files/shortcuts from Windows Explorer onto a folder
         if ($e.Data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
-            $paths = @($e.Data.GetData([Windows.Forms.DataFormats]::FileDrop))
+            $rawDrop = $e.Data.GetData([Windows.Forms.DataFormats]::FileDrop)
+            $paths = if ($null -ne $rawDrop) { [string[]]$rawDrop } else { [string[]]@() }
             $added = Add-ShortcutsToFolder $targetFolder $paths
             if ($added -gt 0) {
                 script:Commit-ManagerChanges
@@ -4075,19 +4087,22 @@ function Get-FolderDirectoryName([string]$Name) {
 
 function Get-FolderDirectoryNames($Folders) {
     $used = @{}
-    $names = @()
-    foreach ($folder in @($Folders)) {
-        $base = Get-FolderDirectoryName ([string]$folder.name)
+    $names = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $Folders) {
+        foreach ($folder in $Folders) {
+            if ($null -eq $folder) { continue }
+            $base = Get-FolderDirectoryName ([string]$folder.name)
         $name = $base
         $suffix = 2
         while ($used.ContainsKey($name)) {
             $name = "${base}_${suffix}"
             $suffix++
         }
-        $used[$name] = $true
-        $names += $name
+            $used[$name] = $true
+            [void]$names.Add($name)
+        }
     }
-    return $names
+    return ,$names.ToArray()
 }
 
 function Write-Launcher($Data) {
@@ -4131,7 +4146,7 @@ function Write-Launcher($Data) {
     if ($hoverStyleMode -notin @("Default", "TintedSheen", "RadialSpotlight", "IconLift", "CornerBrackets")) { $hoverStyleMode = "Default" }
     $selectionStyleMode = if ($Data.PSObject.Properties['selectionStyle'] -and $Data.selectionStyle) { [string]$Data.selectionStyle } else { "Default" }
     if ($selectionStyleMode -notin @("Default", "ElevatedTile", "FocusedFrame", "FocusDim", "DoubleNeon", "FinderPill")) { $selectionStyleMode = "Default" }
-    $validNames = @(Get-FolderDirectoryNames $folders)
+    $validNames = [string[]](Get-FolderDirectoryNames $folders)
 
     $fOp = if ($Data.PSObject.Properties['folderOpacity'] -and $null -ne $Data.folderOpacity) { [int]$Data.folderOpacity } else { 100 }
     $popOp = if ($Data.PSObject.Properties['popupOpacity'] -and $null -ne $Data.popupOpacity) { [int]$Data.popupOpacity } else { 100 }
@@ -4434,9 +4449,9 @@ function Write-Launcher($Data) {
     Remove-OrphanedIcons $Data $existingIconPaths
 
     return [pscustomobject]@{
-        Changed = @($changedFolders)
-        Removed = @($removedFolders)
-        All     = @($validNames)
+        Changed = $changedFolders.ToArray()
+        Removed = $removedFolders.ToArray()
+        All     = [string[]]$validNames
     }
 }
 
@@ -4450,12 +4465,30 @@ function Refresh-Skin {
     if ($null -eq $Data) { $Data = Load-Data }
 
     $skinName = Split-Path -Leaf $Root
-    $targets = if ($PSBoundParameters.ContainsKey('TargetFolders')) {
-        @($TargetFolders | Where-Object { ![string]::IsNullOrEmpty($_) })
+    $targetList = New-Object System.Collections.Generic.List[string]
+    if ($PSBoundParameters.ContainsKey('TargetFolders')) {
+        if ($null -ne $TargetFolders) {
+            foreach ($tf in $TargetFolders) {
+                if (![string]::IsNullOrEmpty($tf)) { [void]$targetList.Add($tf) }
+            }
+        }
     } else {
-        @(Get-FolderDirectoryNames $Data.folders)
+        $allNames = Get-FolderDirectoryNames $Data.folders
+        if ($null -ne $allNames) {
+            foreach ($tf in $allNames) {
+                if (![string]::IsNullOrEmpty($tf)) { [void]$targetList.Add($tf) }
+            }
+        }
     }
-    $removed = @($RemovedFolders | Where-Object { ![string]::IsNullOrEmpty($_) })
+    $targets = $targetList.ToArray()
+
+    $removedList = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $RemovedFolders) {
+        foreach ($rf in $RemovedFolders) {
+            if (![string]::IsNullOrEmpty($rf)) { [void]$removedList.Add($rf) }
+        }
+    }
+    $removed = $removedList.ToArray()
 
     # 1. Batch deactivate removed skins and instantly close any open popups on target skins
     $preBangs = New-Object System.Collections.Generic.List[string]
@@ -4466,7 +4499,7 @@ function Refresh-Skin {
         $cfg = "$skinName\Folders\$folderName"
         $preBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
     }
-    Invoke-RainmeterBangs @($preBangs)
+    Invoke-RainmeterBangs $preBangs.ToArray()
 
     if ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden) { return }
     if ($targets.Count -eq 0) { return }
@@ -4483,9 +4516,9 @@ function Refresh-Skin {
             $refreshBangs.Add("[!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
         }
     }
-    Invoke-RainmeterBangs @($activateBangs)
+    Invoke-RainmeterBangs $activateBangs.ToArray()
     Start-Sleep -Milliseconds 40
-    Invoke-RainmeterBangs @($refreshBangs)
+    Invoke-RainmeterBangs $refreshBangs.ToArray()
 }
 
 function Get-RootConfigName {
@@ -4543,7 +4576,7 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
     Save-Data $Data
 
     $rootCfg = Get-RootConfigName
-    $folderNames = @(Get-FolderDirectoryNames $Data.folders)
+    $folderNames = [string[]](Get-FolderDirectoryNames $Data.folders)
 
     if ($Hide) {
         $allDirs = New-Object System.Collections.Generic.List[string]
@@ -4562,7 +4595,7 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
             $closeBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
         }
         if ($closeBangs.Count -gt 0) {
-            Invoke-RainmeterBangs @($closeBangs)
+            Invoke-RainmeterBangs $closeBangs.ToArray()
             Start-Sleep -Milliseconds 60
         }
 
@@ -4573,7 +4606,7 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
         foreach ($tb in (Get-LauncherToggleBangs $true $rootCfg)) {
             $hideBangs.Add($tb)
         }
-        Invoke-RainmeterBangs @($hideBangs)
+        Invoke-RainmeterBangs $hideBangs.ToArray()
     } else {
         $missingIni = $false
         foreach ($folderName in $folderNames) {
@@ -4597,7 +4630,7 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
         foreach ($tb in (Get-LauncherToggleBangs $false $rootCfg)) {
             $showBangs.Add($tb)
         }
-        Invoke-RainmeterBangs @($showBangs)
+        Invoke-RainmeterBangs $showBangs.ToArray()
     }
 }
 
@@ -4613,7 +4646,7 @@ function Sync-FolderSkins($Data = $null) {
         $previous = @(Get-Content -LiteralPath $stateFile -Encoding UTF8 | Where-Object { $_ })
     }
     $skinName = Split-Path -Leaf $Root
-    $current = @(Get-FolderDirectoryNames $Data.folders)
+    $current = [string[]](Get-FolderDirectoryNames $Data.folders)
 
     $bangs = New-Object System.Collections.Generic.List[string]
     foreach ($folderName in ($previous | Where-Object { $_ -notin $current })) {
@@ -4624,7 +4657,7 @@ function Sync-FolderSkins($Data = $null) {
             $bangs.Add("[!ActivateConfig `"$skinName\Folders\$folderName`" `"Folder.ini`"]")
         }
     }
-    Invoke-RainmeterBangs @($bangs)
+    Invoke-RainmeterBangs $bangs.ToArray()
     [IO.File]::WriteAllLines($stateFile, $current, $Utf8NoBom)
     Sync-LauncherToggleState $isHidden
 }
@@ -4749,7 +4782,7 @@ switch ($Action) {
         $data.animation = $AnimStyle
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
         exit 0
     }
     "SetFolderStyle" {
@@ -4757,7 +4790,7 @@ switch ($Action) {
         else { $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $FolderStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
         exit 0
     }
     "SetHoverStyle" {
@@ -4765,7 +4798,7 @@ switch ($Action) {
         else { $data | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue $HoverStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
         exit 0
     }
     "SetSelectionStyle" {
@@ -4773,7 +4806,7 @@ switch ($Action) {
         else { $data | Add-Member -NotePropertyName "selectionStyle" -NotePropertyValue $SelectionStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
         exit 0
     }
     "SyncMonitors" { Write-MonitorMetrics; Refresh-Skin $data; exit 0 }
@@ -4802,7 +4835,7 @@ switch ($Action) {
 Save-Data $data
 $sync = Write-Launcher $data
 if ($Action -in @("ResetLayout", "Initialize")) {
-    Refresh-Skin $data -RemovedFolders @($sync.Removed)
+    Refresh-Skin $data -RemovedFolders $sync.Removed
 } else {
-    Refresh-Skin $data -TargetFolders @($sync.Changed) -RemovedFolders @($sync.Removed)
+    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
 }
