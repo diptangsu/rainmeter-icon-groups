@@ -2456,7 +2456,7 @@ function Show-FolderManager([ref]$Data) {
     $layoutCardTitle.Font = $fontSection
 
     $colsLabel = New-Object Windows.Forms.Label
-    $colsLabel.Text = "Columns"
+    $colsLabel.Text = "Grid"
     $colsLabel.Location = New-Object Drawing.Point(16, 48)
     $colsLabel.Size = New-Object Drawing.Size(60, 22)
     $colsLabel.Font = $fontCaption
@@ -2466,12 +2466,13 @@ function Show-FolderManager([ref]$Data) {
     $cx = 80
     foreach ($cVal in @(3, 4, 5)) {
         $cb = New-Object ModernButton
-        $cb.Text = "$cVal Cols"
+        $cb.Text = "${cVal}x${cVal}"
         $cb.Tag = $cVal
         $cb.Location = New-Object Drawing.Point($cx, 44)
         $cb.Size = New-Object Drawing.Size(72, 32)
         $cb.CornerRadius = 7
         $cb.Font = $fontBtn
+        $uiToolTip.SetToolTip($cb, "${cVal}x${cVal} grid (paginates beyond $($cVal * $cVal) shortcuts)")
         [void]$colButtons.Add($cb)
         $layoutCard.Controls.Add($cb)
         $cx += 78
@@ -4027,7 +4028,7 @@ function Show-FolderManager([ref]$Data) {
 
             Commit-ManagerChanges
             Sync-AppearanceSelections
-            $statusLabel.Text = "Updated popup grid to $chosenCols columns."
+            $statusLabel.Text = "Updated popup grid to ${chosenCols}x${chosenCols} ($($chosenCols * $chosenCols) per page)."
         })
     }
 
@@ -4949,7 +4950,9 @@ function Write-Launcher($Data) {
         }
 
         $apps = @($folder.shortcuts)
-        $rows = [Math]::Max(1, [Math]::Ceiling([Math]::Max(1, $apps.Count) / $appCols))
+        $appMaxRows = $appCols
+        $totalRows = [Math]::Max(1, [Math]::Ceiling([Math]::Max(1, $apps.Count) / $appCols))
+        $rows = [Math]::Min($appMaxRows, $totalRows)
         $panelW = (2 * $padX) + ($appCols * $cellW)
         $panelH = $padY + ($rows * $cellH) + $bottomPad
 
@@ -4966,10 +4969,12 @@ function Write-Launcher($Data) {
         $folderLines.Add("PanelWidth=$panelW")
         $folderLines.Add("PanelHeight=$panelH")
         $folderLines.Add("GridCols=$appCols")
+        $folderLines.Add("GridRows=$appMaxRows")
         $folderLines.Add("CellW=$cellW")
         $folderLines.Add("CellH=$cellH")
         $folderLines.Add("PadX=$padX")
         $folderLines.Add("PadY=$padY")
+        $folderLines.Add("BottomPad=$bottomPad")
         $folderLines.Add("IsCompact=$(if ($isCompact) { 1 } else { 0 })")
         $folderLines.Add("IconSize=$iconSize")
         $folderLines.Add("LabelOffset=$labelOffset")
@@ -5178,6 +5183,8 @@ function Write-Launcher($Data) {
             } else {
                 $folderLines.Add('LeftMouseDoubleClickAction=["' + $path + '"][!CommandMeasure MeasureToggle "OnAppLaunched(' + $j + ')"]')
             }
+            $folderLines.Add('MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]')
+            $folderLines.Add('MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]')
             $folderLines.Add("")
         }
 

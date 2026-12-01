@@ -41,6 +41,13 @@ HoverSpotR=36
 HoverLiftX=0
 HoverLiftY=0
 HoverLiftW=48
+PageText=1 / 1
+PagerY=0
+PagerBarW=116
+PagerBarH=24
+PagerBarR=12
+PagerPrevAlpha=95
+PagerNextAlpha=235
 
 [MeasureToggle]
 Measure=Script
@@ -137,6 +144,8 @@ UnifiedInnerGlow=135 | #PopupInnerGlowRGB#,(Round(#PopupInnerGlowAlpha# * #Popup
 Hidden=1
 DynamicVariables=1
 LeftMouseUpAction=[!CommandMeasure MeasureToggle "ClearSelection()"]
+MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]
+MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]
 
 ; Idle-only hover feedback meters (excluded from PanelContent so they skip animation ticks)
 [HoverHighlight]
@@ -316,4 +325,82 @@ Hidden=1
 MouseActionCursorName=HAND
 LeftMouseUpAction=[!CommandMeasure MeasureToggle "ClosePanel()"]
 DynamicVariables=1
+TransformationMatrix=#PanelMatrix#
+
+; --- OVERFLOW PAGINATION CONTROLS (SHOWN ONLY WHEN SHORTCUTS EXCEED MONITOR HEIGHT) ---
+[PanelPageBar]
+Meter=Shape
+Group=PagerMeters
+X=(#PanelX# + Floor(#PanelWidth# / 2) - Floor(#PagerBarW# / 2))
+Y=(#PanelY# + #PagerY# - Floor(#PagerBarH# / 2))
+Shape=Rectangle 0,0,#PagerBarW#,#PagerBarH#,#PagerBarR# | Fill Color 255,255,255,(Round(18 * #AnimAlpha# / 255)) | StrokeWidth 1 | Stroke Color #PopupBorderRGB#,(Round(48 * #AnimAlpha# / 255))
+Hidden=1
+DynamicVariables=1
+LeftMouseUpAction=[!CommandMeasure MeasureToggle "ClearSelection()"]
+MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]
+MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]
+TransformationMatrix=#PanelMatrix#
+
+[PanelPagePrev]
+Meter=String
+Group=PagerMeters
+X=(#PanelX# + Floor(#PanelWidth# / 2) - Round(40 * #PopupSizeScale#))
+Y=(#PanelY# + #PagerY#)
+W=(Max(24, Round(28 * #PopupSizeScale#)))
+H=(Max(18, Round(22 * #PopupSizeScale#)))
+Text=[\x2039]
+FontFace=Segoe UI
+FontSize=(Max(10, Round(14 * #PopupSizeScale#)))
+FontWeight=700
+FontColor=235,240,252,(Round(#PagerPrevAlpha# * #AnimAlpha# / 255))
+StringAlign=CenterCenter
+AntiAlias=1
+Hidden=1
+DynamicVariables=1
+MouseActionCursorName=HAND
+LeftMouseUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]
+MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]
+MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]
+TransformationMatrix=#PanelMatrix#
+
+[PanelPageIndicator]
+Meter=String
+Group=PagerMeters
+X=(#PanelX# + Floor(#PanelWidth# / 2))
+Y=(#PanelY# + #PagerY#)
+W=(Max(44, Round(56 * #PopupSizeScale#)))
+H=(Max(18, Round(22 * #PopupSizeScale#)))
+Text=#PageText#
+FontFace=Segoe UI
+FontSize=(Max(8, Round(9.5 * #PopupSizeScale#)))
+FontWeight=600
+FontColor=220,228,245,(Round(225 * #AnimAlpha# / 255))
+StringAlign=CenterCenter
+AntiAlias=1
+Hidden=1
+DynamicVariables=1
+MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]
+MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]
+TransformationMatrix=#PanelMatrix#
+
+[PanelPageNext]
+Meter=String
+Group=PagerMeters
+X=(#PanelX# + Floor(#PanelWidth# / 2) + Round(40 * #PopupSizeScale#))
+Y=(#PanelY# + #PagerY#)
+W=(Max(24, Round(28 * #PopupSizeScale#)))
+H=(Max(18, Round(22 * #PopupSizeScale#)))
+Text=[\x203A]
+FontFace=Segoe UI
+FontSize=(Max(10, Round(14 * #PopupSizeScale#)))
+FontWeight=700
+FontColor=235,240,252,(Round(#PagerNextAlpha# * #AnimAlpha# / 255))
+StringAlign=CenterCenter
+AntiAlias=1
+Hidden=1
+DynamicVariables=1
+MouseActionCursorName=HAND
+LeftMouseUpAction=[!CommandMeasure MeasureToggle "NextPage()"]
+MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]
+MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]
 TransformationMatrix=#PanelMatrix#

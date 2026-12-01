@@ -144,9 +144,16 @@ function Initialize()
     local fm = GetFolderMetrics()
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
     cachedPanelW = tonumber(SKIN:GetVariable('PanelWidth')) or 448
-    cachedPanelH = tonumber(SKIN:GetVariable('PanelHeight')) or 146
+    basePanelH = tonumber(SKIN:GetVariable('PanelHeight')) or 146
+    cachedPanelH = basePanelH
     cachedPanelX = fm.defaultPanelX
     cachedPanelY = fm.defaultPanelY
+
+    currentPage = 0
+    totalPages = 1
+    rowsPerPage = 999
+    itemsPerPage = 9999
+    isPaginated = false
 
     -- Precomputed skin-local monitor clamp bounds for the active popup animation
     cachedMinLocalX = GLOW_PAD_L
@@ -156,6 +163,7 @@ function Initialize()
 
     -- Cache static grid layout metrics once per skin load/refresh
     cachedCols = tonumber(SKIN:GetVariable('GridCols')) or 4
+    cachedMaxRows = tonumber(SKIN:GetVariable('GridRows')) or cachedCols
     cachedCellW = tonumber(SKIN:GetVariable('CellW')) or 104
     cachedCellH = tonumber(SKIN:GetVariable('CellH')) or 98
     cachedPadX = tonumber(SKIN:GetVariable('PadX')) or 16
@@ -166,6 +174,7 @@ function Initialize()
     else
         cachedIsCompact = (cachedCellW <= 90)
     end
+    cachedBottomPad = tonumber(SKIN:GetVariable('BottomPad')) or floor((cachedIsCompact and 12 or 16) * cachedPopupScale + 0.5)
     cachedIconSize = tonumber(SKIN:GetVariable('IconSize')) or max(18, floor((cachedIsCompact and 34 or 40) * cachedPopupScale + 0.5))
     cachedLabelOffset = tonumber(SKIN:GetVariable('LabelOffset')) or floor((cachedIsCompact and 38 or 45) * cachedPopupScale + 0.5)
     cachedAppCount = tonumber(SKIN:GetVariable('AppCount'))
@@ -178,6 +187,7 @@ function Initialize()
     end
 
     local badgeSize = max(13, floor(15 * cachedPopupScale + 0.5))
+    cachedBadgeOffX = cachedIconSize - floor(badgeSize * 0.65 + 0.5)
     cachedBadgeOffY = floor(badgeSize * 0.25 + 0.5)
     cachedAppMissing = {}
     cachedAppIds = {}
@@ -256,10 +266,112 @@ local function GetTileBoxSize(idx)
     return boxW, floor(baseH * ps + 0.5)
 end
 
+local function IsIdxOnCurrentPage(idx)
+    if idx == nil or idx < 0 or idx >= (cachedAppCount or 0) then return false end
+    if totalPages <= 1 then return true end
+    local startIdx = currentPage * itemsPerPage
+    return (idx >= startIdx) and (idx < startIdx + itemsPerPage)
+end
+
+local function GetLocalCell(idx)
+    local localIdx = (totalPages > 1) and (idx - (currentPage * itemsPerPage)) or idx
+    if localIdx < 0 then localIdx = 0 end
+    return localIdx % cachedCols, floor(localIdx / cachedCols)
+end
+
+local function BuildPageLayoutBang(showHitboxes)
+    if not cachedAppCount or cachedAppCount <= 0 then
+        return '[!HideMeterGroup PagerMeters]'
+    end
+    local ps = cachedPopupScale or 1.0
+    local boxPadX = max(2, floor(3 * ps + 0.5))
+    local boxPadTop = max(3, floor(6 * ps + 0.5))
+    local startIdx = (totalPages > 1) and (currentPage * itemsPerPage) or 0
+    local endIdx = (totalPages > 1) and min(cachedAppCount - 1, startIdx + itemsPerPage - 1) or (cachedAppCount - 1)
+
+    local parts = {}
+    for k = 0, cachedAppCount - 1 do
+        local iName = 'AppIcon_' .. k
+        local lName = 'AppLabel_' .. k
+        local hName = 'AppHitbox_' .. k
+        local isMiss = (cachedAppMissing and cachedAppMissing[k])
+        local bName = isMiss and ('AppMissingBadge_' .. k) or nil
+
+        if k >= startIdx and k <= endIdx then
+            local localIdx = k - startIdx
+            local col = localIdx % cachedCols
+            local row = floor(localIdx / cachedCols)
+            local relCenterX = cachedPadX + (col * cachedCellW) + floor(cachedCellW / 2)
+            local relIconX = relCenterX - floor(cachedIconSize / 2)
+            local relIconY = cachedPadY + (row * cachedCellH)
+            local relLabelY = relIconY + cachedLabelOffset
+            local relBoxX = cachedPadX + (col * cachedCellW) + boxPadX
+            local relBoxY = relIconY - boxPadTop
+
+            local badgePart = ''
+            if isMiss then
+                local relBadgeX = relIconX + cachedBadgeOffX
+                local relBadgeY = relIconY - cachedBadgeOffY
+                badgePart =
+                    '[!SetOption ' .. bName .. ' X "(#*PanelX*# + ' .. relBadgeX .. ')"]' ..
+                    '[!SetOption ' .. bName .. ' Y "(#*PanelY*# + ' .. relBadgeY .. ')"]' ..
+                    '[!ShowMeter ' .. bName .. ']'
+            end
+
+            parts[#parts + 1] =
+                '[!SetOption ' .. iName .. ' X "(#*PanelX*# + ' .. relIconX .. ')"]' ..
+                '[!SetOption ' .. iName .. ' Y "(#*PanelY*# + ' .. relIconY .. ')"]' ..
+                '[!SetOption ' .. iName .. ' W "' .. cachedIconSize .. '"]' ..
+                '[!SetOption ' .. iName .. ' H "' .. cachedIconSize .. '"]' ..
+                '[!SetOption ' .. lName .. ' X "(#*PanelX*# + ' .. relCenterX .. ')"]' ..
+                '[!SetOption ' .. lName .. ' Y "(#*PanelY*# + ' .. relLabelY .. ')"]' ..
+                '[!SetOption ' .. hName .. ' X "(#*PanelX*# + ' .. relBoxX .. ')"]' ..
+                '[!SetOption ' .. hName .. ' Y "(#*PanelY*# + ' .. relBoxY .. ')"]' ..
+                badgePart ..
+                '[!ShowMeter ' .. iName .. '][!ShowMeter ' .. lName .. ']' ..
+                (showHitboxes and ('[!ShowMeter ' .. hName .. ']') or ('[!HideMeter ' .. hName .. ']'))
+        else
+            local hideBadge = isMiss and ('[!HideMeter ' .. bName .. ']') or ''
+            parts[#parts + 1] = '[!HideMeter ' .. iName .. '][!HideMeter ' .. lName .. '][!HideMeter ' .. hName .. ']' .. hideBadge
+        end
+    end
+
+    if totalPages > 1 then
+        local prevA = (currentPage > 0) and 235 or 85
+        local nextA = (currentPage < (totalPages - 1)) and 235 or 85
+        parts[#parts + 1] =
+            '[!SetVariable PageText "' .. (currentPage + 1) .. ' / ' .. totalPages .. '"]' ..
+            '[!SetVariable PagerPrevAlpha ' .. prevA .. ']' ..
+            '[!SetVariable PagerNextAlpha ' .. nextA .. ']' ..
+            '[!ShowMeterGroup PagerMeters]'
+    else
+        parts[#parts + 1] = '[!HideMeterGroup PagerMeters]'
+    end
+
+    return concat(parts)
+end
+
+local function BuildShowCurrentHitboxesBang()
+    if totalPages <= 1 then
+        return '[!ShowMeterGroup PanelHitboxes]'
+    end
+    local startIdx = currentPage * itemsPerPage
+    local endIdx = min((cachedAppCount or 0) - 1, startIdx + itemsPerPage - 1)
+    local parts = {}
+    for k = 0, (cachedAppCount or 0) - 1 do
+        local hName = 'AppHitbox_' .. k
+        if k >= startIdx and k <= endIdx then
+            parts[#parts + 1] = '[!ShowMeter ' .. hName .. ']'
+        else
+            parts[#parts + 1] = '[!HideMeter ' .. hName .. ']'
+        end
+    end
+    return concat(parts)
+end
+
 function RestoreIcon(idx)
     if idx == nil or idx < 0 then return end
-    local col = idx % cachedCols
-    local row = floor(idx / cachedCols)
+    local col, row = GetLocalCell(idx)
 
     local relIconX = cachedPadX + (col * cachedCellW) + floor(cachedCellW / 2) - floor(cachedIconSize / 2)
     local relIconY = cachedPadY + (row * cachedCellH)
@@ -271,7 +383,10 @@ function RestoreIcon(idx)
     local badgeBang = ''
     if cachedAppMissing and cachedAppMissing[idx] then
         local bName = 'AppMissingBadge_' .. idx
-        badgeBang = '[!SetOption ' .. bName .. ' Y "(#*PanelY*# + ' .. (relIconY - cachedBadgeOffY) .. ')"][!UpdateMeter ' .. bName .. ']'
+        badgeBang =
+            '[!SetOption ' .. bName .. ' X "(#*PanelX*# + ' .. (relIconX + cachedBadgeOffX) .. ')"]' ..
+            '[!SetOption ' .. bName .. ' Y "(#*PanelY*# + ' .. (relIconY - cachedBadgeOffY) .. ')"]' ..
+            '[!UpdateMeter ' .. bName .. ']'
     end
 
     -- Use #*Var*# so Rainmeter keeps literal #PanelX#/#PanelY# while TransformationMatrix handles scaling
@@ -289,8 +404,7 @@ end
 
 local function BuildIconLiftBang(idx, liftPx)
     if idx == nil or idx < 0 or idx == selectedIdx then return '' end
-    local col = idx % cachedCols
-    local row = floor(idx / cachedCols)
+    local col, row = GetLocalCell(idx)
     local baseIconY = cachedPadY + (row * cachedCellH)
     local iconName = 'AppIcon_' .. idx
     local badgeBang = ''
@@ -323,7 +437,7 @@ end
 function HoverApp(idx)
     if not isOpen or animState ~= "idle" then return end
     idx = tonumber(idx) or -1
-    if idx < 0 or idx == selectedIdx then
+    if idx < 0 or idx == selectedIdx or not IsIdxOnCurrentPage(idx) then
         if hoveredIdx >= 0 then UnhoverApp(hoveredIdx) end
         return
     end
@@ -331,8 +445,7 @@ function HoverApp(idx)
     local style = GetHoverStyle()
     local meterName = GetActiveHoverMeter(style)
 
-    local col = idx % cachedCols
-    local row = floor(idx / cachedCols)
+    local col, row = GetLocalCell(idx)
     local ps = cachedPopupScale or 1.0
     local boxPadX = max(2, floor(3 * ps + 0.5))
     local boxPadTop = max(3, floor(6 * ps + 0.5))
@@ -415,10 +528,43 @@ local function BuildRestoreFocusDimBang()
     return concat(parts)
 end
 
+local function SwitchPage(targetPage)
+    if not isOpen or animState ~= "idle" or totalPages <= 1 then return end
+    if targetPage < 0 or targetPage >= totalPages or targetPage == currentPage then return end
+
+    if selectedIdx >= 0 then
+        RestoreIcon(selectedIdx)
+        selectedIdx = -1
+    end
+    local restoreDim = BuildRestoreFocusDimBang()
+    ClearLiftedIcon()
+    hoveredIdx = -1
+    hoverAlpha = 0
+    hoverTarget = 0
+    lastHoverAlpha = 0
+
+    currentPage = targetPage
+    local layoutBang = BuildPageLayoutBang(true)
+    SKIN:Bang(
+        restoreDim ..
+        '[!SetVariable HoverAlpha 0][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters]' ..
+        layoutBang ..
+        '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes][!UpdateMeterGroup PagerMeters][!Redraw]'
+    )
+end
+
+function NextPage()
+    SwitchPage(currentPage + 1)
+end
+
+function PrevPage()
+    SwitchPage(currentPage - 1)
+end
+
 function SelectApp(idx)
     if not isOpen or animState ~= "idle" then return end
     idx = tonumber(idx) or -1
-    if idx < 0 then
+    if idx < 0 or not IsIdxOnCurrentPage(idx) then
         ClearSelection()
         return
     end
@@ -434,8 +580,7 @@ function SelectApp(idx)
     local selStyle = GetSelectionStyle()
     local selMeter = GetActiveSelectionMeter(selStyle)
 
-    local col = idx % cachedCols
-    local row = floor(idx / cachedCols)
+    local col, row = GetLocalCell(idx)
 
     local ps = cachedPopupScale or 1.0
     local boxPadX = max(2, floor(3 * ps + 0.5))
@@ -709,7 +854,11 @@ function ApplyAnimFrame(p, skipRedraw)
 
     if #bangs > 0 then
         if not skipRedraw then
-            bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!Redraw]'
+            if totalPages > 1 then
+                bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PagerMeters][!Redraw]'
+            else
+                bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!Redraw]'
+            end
         end
         SKIN:Bang(concat(bangs))
     end
@@ -735,9 +884,11 @@ function Update()
                 animProgress = 1
                 animState = "idle"
                 ApplyAnimFrame(1, true)
+                local hitBang = BuildShowCurrentHitboxesBang()
+                local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
                 SKIN:Bang(
-                    '[!ShowMeterGroup PanelHitboxes]' ..
-                    '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes]' ..
+                    hitBang ..
+                    '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes]' .. pagerUpdate ..
                     '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle][!Redraw]'
                 )
                 return
@@ -1138,6 +1289,52 @@ function OpenPanel()
     local marginT = baseMargin + (seamT and seamGuard or 0)
     local marginB = baseMargin + (seamB and seamGuard or 0)
 
+    -- Paginate whenever shortcuts exceed the configured NxN frame (3x3, 4x4, 5x5) or monitor work-area height
+    local ps = cachedPopupScale or 1.0
+    local pagerBarW = max(96, floor(116 * ps + 0.5))
+    local pagerBarH = max(20, floor(24 * ps + 0.5))
+    local pagerBarR = floor(pagerBarH / 2 + 0.5)
+    local pagerH = pagerBarH + max(6, floor(8 * ps + 0.5))
+    local totalRows = max(1, ceil(max(1, cachedAppCount) / cachedCols))
+    local frameMaxRows = max(1, cachedMaxRows or cachedCols)
+    local frameRows = min(totalRows, frameMaxRows)
+    local framePanelH = cachedPadY + (frameRows * cachedCellH) + cachedBottomPad
+    local baseOverL, baseOverR, baseOverT, baseOverB = GetAnimationOverhang(cachedStyle, cachedPanelW, framePanelH)
+    local availLocalH = floor((activeMon.wh - marginT - marginB) / effScaleY) - baseOverT - baseOverB - 4
+    local pagerY = 0
+
+    local exceedsFrame = (cachedAppCount > (cachedCols * frameMaxRows))
+    local exceedsMonitor = (framePanelH > availLocalH and cachedAppCount > cachedCols)
+
+    if exceedsFrame or exceedsMonitor then
+        local monitorMaxRows = max(1, floor((availLocalH - cachedPadY - cachedBottomPad - pagerH) / cachedCellH))
+        local pageRows = min(frameMaxRows, monitorMaxRows)
+        if pageRows < totalRows then
+            rowsPerPage = pageRows
+            itemsPerPage = rowsPerPage * cachedCols
+            totalPages = max(1, ceil(cachedAppCount / itemsPerPage))
+            currentPage = 0
+            local bottomGap = max(8, floor(cachedBottomPad * 0.6))
+            cachedPanelH = cachedPadY + (rowsPerPage * cachedCellH) + pagerH + bottomGap
+            pagerY = cachedPadY + (rowsPerPage * cachedCellH) + floor(pagerH * 0.5)
+            isPaginated = true
+        else
+            rowsPerPage = totalRows
+            itemsPerPage = max(1, cachedAppCount)
+            totalPages = 1
+            currentPage = 0
+            cachedPanelH = framePanelH
+            isPaginated = false
+        end
+    else
+        rowsPerPage = totalRows
+        itemsPerPage = max(1, cachedAppCount)
+        totalPages = 1
+        currentPage = 0
+        cachedPanelH = framePanelH
+        isPaginated = false
+    end
+
     local overL, overR, overT, overB = GetAnimationOverhang(cachedStyle, cachedPanelW, cachedPanelH)
 
     isOpen = true
@@ -1242,6 +1439,11 @@ function OpenPanel()
     local setupBang =
         '[!SetVariable IsOpen 1]' ..
         '[!KeepOnScreen 0][!Draggable 0]' ..
+        '[!SetVariable PanelHeight ' .. cachedPanelH .. ']' ..
+        '[!SetVariable PagerY ' .. pagerY .. ']' ..
+        '[!SetVariable PagerBarW ' .. pagerBarW .. ']' ..
+        '[!SetVariable PagerBarH ' .. pagerBarH .. ']' ..
+        '[!SetVariable PagerBarR ' .. pagerBarR .. ']' ..
         '[!SetVariable IconOffsetX ' .. iconOffsetX .. ']' ..
         '[!SetVariable IconOffsetY ' .. iconOffsetY .. ']' ..
         '[!SetVariable PanelX ' .. panelX .. ']' ..
@@ -1259,7 +1461,8 @@ function OpenPanel()
     if cachedStyle == 'None' then
         animState = "idle"
         animProgress = 1
-        SKIN:Bang(setupBang .. '[!ShowMeterGroup PanelHitboxes]')
+        local pageBang = (totalPages > 1) and BuildPageLayoutBang(true) or '[!HideMeterGroup PagerMeters][!ShowMeterGroup PanelHitboxes]'
+        SKIN:Bang(setupBang .. pageBang)
         ApplyAnimFrame(1, true)
         SKIN:Bang('[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle][!UpdateMeter *][!Redraw]' .. moveBang)
     else
@@ -1267,7 +1470,8 @@ function OpenPanel()
         animStartProgress = (animProgress > 0 and animProgress < 1) and animProgress or 0.12
         animProgress = animStartProgress
         animStartTime = clock()
-        SKIN:Bang(setupBang .. '[!HideMeterGroup PanelHitboxes]')
+        local pageBang = (totalPages > 1) and BuildPageLayoutBang(false) or '[!HideMeterGroup PagerMeters][!HideMeterGroup PanelHitboxes]'
+        SKIN:Bang(setupBang .. pageBang)
         ApplyAnimFrame(animProgress, true)
         SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle][!UpdateMeter *][!Redraw]' .. moveBang)
     end
@@ -1327,10 +1531,19 @@ function FinishClose(immediate)
     local curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
     local needsMove = (savedOrigX ~= nil and savedOrigY ~= nil) and (didMove or curX ~= savedOrigX or curY ~= savedOrigY)
 
+    local wasPaginated = isPaginated
+    currentPage = 0
+    totalPages = 1
+    isPaginated = false
+    cachedPanelH = basePanelH
+
+    local restoreGridBang = wasPaginated and BuildPageLayoutBang(false) or ''
     local resetBang =
         restoreDim ..
-        '[!HideMeterGroup PanelContent][!HideMeterGroup PanelHitboxes][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters]' ..
+        restoreGridBang ..
+        '[!HideMeterGroup PanelContent][!HideMeterGroup PanelHitboxes][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters][!HideMeterGroup PagerMeters]' ..
         '[!SetVariable IsOpen 0][!SetVariable HoverAlpha 0]' ..
+        '[!SetVariable PanelHeight ' .. basePanelH .. ']' ..
         '[!SetVariable AnimScale 1][!SetVariable AnimAlpha 0]' ..
         '[!SetVariable AnimShiftX 0][!SetVariable AnimShiftY 0]' ..
         '[!SetVariable PanelMatrix "1;0;0;1;0;0"]' ..
