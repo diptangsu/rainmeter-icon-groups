@@ -17,20 +17,59 @@ param(
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @"
+if (-not ([System.Management.Automation.PSTypeName]'IconExtractor').Type) {
+    Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class IconExtractor {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SHFILEINFO {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string szTypeName;
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Auto)]
     public static extern uint ExtractIconEx(string szFileName, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyIcon(IntPtr hIcon);
     [DllImport("kernel32.dll")]
     public static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    public static IntPtr GetShellIconHandle(string path, bool isDirectory) {
+        const uint SHGFI_ICON = 0x000000100u;
+        const uint SHGFI_LARGEICON = 0x000000000u;
+        const uint SHGFI_USEFILEATTRIBUTES = 0x000000010u;
+        const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010u;
+        const uint FILE_ATTRIBUTE_NORMAL = 0x00000080u;
+
+        SHFILEINFO shfi = new SHFILEINFO();
+        uint cbSize = (uint)Marshal.SizeOf(typeof(SHFILEINFO));
+
+        if (!string.IsNullOrEmpty(path)) {
+            SHGetFileInfo(path, 0u, ref shfi, cbSize, SHGFI_ICON | SHGFI_LARGEICON);
+            if (shfi.hIcon != IntPtr.Zero) {
+                return shfi.hIcon;
+            }
+        }
+
+        shfi = new SHFILEINFO();
+        uint attrs = isDirectory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+        string fallbackName = isDirectory ? "folder" : (string.IsNullOrEmpty(path) ? "file" : path);
+        SHGetFileInfo(fallbackName, attrs, ref shfi, cbSize, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+        return shfi.hIcon;
+    }
 }
 "@ -ErrorAction SilentlyContinue
+}
 
 if (-not ([System.Management.Automation.PSTypeName]'MonitorMetricsHelper').Type) {
     Add-Type -TypeDefinition @"
@@ -394,10 +433,17 @@ function Add-ShortcutsToFolder($Folder, [string[]]$Paths) {
     try {
         foreach ($path in $Paths) {
             if ([string]::IsNullOrWhiteSpace($path) -or !(Test-Path -LiteralPath $path)) { continue }
-            if ($null -eq $shell -and [IO.Path]::GetExtension($path).Equals(".lnk", [StringComparison]::OrdinalIgnoreCase)) {
+            $isDir = Test-Path -LiteralPath $path -PathType Container
+            if (!$isDir -and $null -eq $shell -and [IO.Path]::GetExtension($path).Equals(".lnk", [StringComparison]::OrdinalIgnoreCase)) {
                 $shell = New-Object -ComObject WScript.Shell
             }
-            $defaultName = [IO.Path]::GetFileNameWithoutExtension($path)
+            if ($isDir) {
+                $trimmedPath = $path.TrimEnd('\', '/')
+                $defaultName = [IO.Path]::GetFileName($trimmedPath)
+                if ([string]::IsNullOrWhiteSpace($defaultName)) { $defaultName = $trimmedPath }
+            } else {
+                $defaultName = [IO.Path]::GetFileNameWithoutExtension($path)
+            }
             $iconFile = "app_" + [Guid]::NewGuid().ToString("N") + ".png"
             Extract-Icon $path (Join-Path $IconDir $iconFile) $shell
             $newApp = [pscustomobject]@{
@@ -2981,7 +3027,7 @@ function Show-FolderManager([ref]$Data) {
         if ($grid.SelectedItems.Count -eq 0) { return }
         if (![string]::IsNullOrWhiteSpace($script:searchQuery)) {
             $selCtx = Get-SelectedShortcutContext
-            if ($selCtx -and $selCtx.App -and (Test-Path ([string]$selCtx.App.path))) {
+            if ($selCtx -and $selCtx.App -and (Test-Path -LiteralPath ([string]$selCtx.App.path))) {
                 Start-Process ([string]$selCtx.App.path)
             }
         } elseif ([string]::IsNullOrEmpty($script:selectedFolderId)) {
@@ -2991,7 +3037,7 @@ function Show-FolderManager([ref]$Data) {
         } else {
             $folder = @($Data.Value.folders | Where-Object { [string]$_.id -eq $script:selectedFolderId })[0]
             $shortcut = @($folder.shortcuts | Where-Object { [string]$_.id -eq [string]$grid.SelectedItems[0].Tag })[0]
-            if ($shortcut -and (Test-Path ([string]$shortcut.path))) { Start-Process ([string]$shortcut.path) }
+            if ($shortcut -and (Test-Path -LiteralPath ([string]$shortcut.path))) { Start-Process ([string]$shortcut.path) }
         }
     })
 
@@ -3993,7 +4039,9 @@ function Extract-Icon([string]$Path, [string]$Destination, $ShellCom = $null) {
     $ownShell = $null
     $shortcut = $null
     try {
-        $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
+        $isSourceDir = Test-Path -LiteralPath $Path -PathType Container
+        $ext = if ($isSourceDir) { "" } else { [IO.Path]::GetExtension($Path).ToLowerInvariant() }
+
         if ($ext -eq ".lnk") {
             $shellToUse = $ShellCom
             if ($null -eq $shellToUse) {
@@ -4001,32 +4049,76 @@ function Extract-Icon([string]$Path, [string]$Destination, $ShellCom = $null) {
                 $shellToUse = $ownShell
             }
             $shortcut = $shellToUse.CreateShortcut($Path)
+            $resolvedIcon = ""
             if ($shortcut.IconLocation) {
                 $parts = $shortcut.IconLocation -split ','
-                $iconPath = $parts[0].Trim('"').Trim()
-                if ($parts.Count -gt 1) { [void][int]::TryParse($parts[1].Trim(), [ref]$iconIndex) }
-                if ($iconPath -and (Test-Path $iconPath)) { $candidate = $iconPath }
-                elseif ($shortcut.TargetPath -and (Test-Path $shortcut.TargetPath)) { $candidate = $shortcut.TargetPath; $iconIndex = 0 }
-            } elseif ($shortcut.TargetPath -and (Test-Path $shortcut.TargetPath)) {
-                $candidate = $shortcut.TargetPath
+                $rawIconPath = $parts[0].Trim('"').Trim()
+                if (![string]::IsNullOrWhiteSpace($rawIconPath)) {
+                    $expandedIcon = [Environment]::ExpandEnvironmentVariables($rawIconPath)
+                    if (Test-Path -LiteralPath $expandedIcon -PathType Leaf) {
+                        $resolvedIcon = $expandedIcon
+                        if ($parts.Count -gt 1) { [void][int]::TryParse($parts[1].Trim(), [ref]$iconIndex) }
+                    }
+                }
+            }
+            if (![string]::IsNullOrWhiteSpace($resolvedIcon)) {
+                $candidate = $resolvedIcon
+            } elseif ($shortcut.TargetPath) {
+                $expandedTarget = [Environment]::ExpandEnvironmentVariables($shortcut.TargetPath.Trim('"').Trim())
+                if (![string]::IsNullOrWhiteSpace($expandedTarget) -and (Test-Path -LiteralPath $expandedTarget)) {
+                    $candidate = $expandedTarget
+                    $iconIndex = 0
+                }
             }
         } elseif ($ext -eq ".url") {
             foreach ($line in (Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue)) {
                 if ($line -match '^IconFile=(.+)$') {
-                    $iconPath = $matches[1].Trim('"').Trim()
-                    if (Test-Path $iconPath) { $candidate = $iconPath }
+                    $rawIconPath = $matches[1].Trim('"').Trim()
+                    if (![string]::IsNullOrWhiteSpace($rawIconPath)) {
+                        $expandedIcon = [Environment]::ExpandEnvironmentVariables($rawIconPath)
+                        if (Test-Path -LiteralPath $expandedIcon -PathType Leaf) {
+                            $candidate = $expandedIcon
+                        }
+                    }
                 } elseif ($line -match '^IconIndex=(-?\d+)$') {
                     $iconIndex = [int]$matches[1]
                 }
             }
         }
 
-        $large = New-Object IntPtr[] 1
-        $small = New-Object IntPtr[] 1
-        try {
-            $extracted = [IconExtractor]::ExtractIconEx($candidate, $iconIndex, $large, $small, 1)
-            if ($extracted -gt 0 -and $large[0] -ne [IntPtr]::Zero) {
-                $ico = [Drawing.Icon]::FromHandle($large[0])
+        $isCandidateDir = Test-Path -LiteralPath $candidate -PathType Container
+
+        # 1. For files (exe/dll/ico or explicit IconLocation/IconFile), try ExtractIconEx first
+        if (!$isCandidateDir) {
+            $large = New-Object IntPtr[] 1
+            $small = New-Object IntPtr[] 1
+            try {
+                $extracted = [IconExtractor]::ExtractIconEx($candidate, $iconIndex, $large, $small, 1)
+                if ($extracted -gt 0 -and $large[0] -ne [IntPtr]::Zero) {
+                    $ico = [Drawing.Icon]::FromHandle($large[0])
+                    try {
+                        $bmp = $ico.ToBitmap()
+                        try {
+                            $bmp.Save($Destination, [Drawing.Imaging.ImageFormat]::Png)
+                        } finally {
+                            $bmp.Dispose()
+                        }
+                    } finally {
+                        $ico.Dispose()
+                    }
+                    return
+                }
+            } finally {
+                if ($large[0] -ne [IntPtr]::Zero) { [void][IconExtractor]::DestroyIcon($large[0]) }
+                if ($small[0] -ne [IntPtr]::Zero) { [void][IconExtractor]::DestroyIcon($small[0]) }
+            }
+        }
+
+        # 2. Use Windows Shell (SHGetFileInfo) - handles folders, custom desktop.ini folders, special folders, and all file types
+        $hShellIcon = [IconExtractor]::GetShellIconHandle($candidate, $isCandidateDir)
+        if ($hShellIcon -ne [IntPtr]::Zero) {
+            try {
+                $ico = [Drawing.Icon]::FromHandle($hShellIcon)
                 try {
                     $bmp = $ico.ToBitmap()
                     try {
@@ -4038,14 +4130,17 @@ function Extract-Icon([string]$Path, [string]$Destination, $ShellCom = $null) {
                     $ico.Dispose()
                 }
                 return
+            } finally {
+                [void][IconExtractor]::DestroyIcon($hShellIcon)
             }
-        } finally {
-            if ($large[0] -ne [IntPtr]::Zero) { [void][IconExtractor]::DestroyIcon($large[0]) }
-            if ($small[0] -ne [IntPtr]::Zero) { [void][IconExtractor]::DestroyIcon($small[0]) }
         }
 
-        $ico = [Drawing.Icon]::ExtractAssociatedIcon($candidate)
+        # 3. Secondary fallback for non-directory files via ExtractAssociatedIcon
+        $ico = $null
         $isSystemFallback = $false
+        if (!$isCandidateDir -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $ico = [Drawing.Icon]::ExtractAssociatedIcon($candidate)
+        }
         if (!$ico) {
             $ico = [Drawing.SystemIcons]::Application
             $isSystemFallback = $true
@@ -4816,8 +4911,8 @@ switch ($Action) {
         try {
             foreach ($f in @($data.folders)) {
                 foreach ($s in @($f.shortcuts)) {
-                    if ($s.icon -like "app_*" -and (Test-Path $s.path)) {
-                        if ($null -eq $shell -and [IO.Path]::GetExtension($s.path).Equals(".lnk", [StringComparison]::OrdinalIgnoreCase)) {
+                    if ($s.icon -like "app_*" -and (Test-Path -LiteralPath $s.path)) {
+                        if ($null -eq $shell -and !(Test-Path -LiteralPath $s.path -PathType Container) -and [IO.Path]::GetExtension($s.path).Equals(".lnk", [StringComparison]::OrdinalIgnoreCase)) {
                             $shell = New-Object -ComObject WScript.Shell
                         }
                         Extract-Icon $s.path (Join-Path $IconDir $s.icon) $shell
