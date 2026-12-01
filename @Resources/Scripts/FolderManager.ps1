@@ -5776,8 +5776,96 @@ switch ($Action) {
         Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
         exit 0
     }
+    "ReorderShortcut" {
+        $folder = $null
+        if (![string]::IsNullOrWhiteSpace($FolderId)) {
+            $folder = @($data.folders | Where-Object { [string]$_.id -eq $FolderId })[0]
+            if (!$folder) {
+                $folder = @($data.folders | Where-Object { ([string]$_.name).Equals($FolderId, [StringComparison]::OrdinalIgnoreCase) })[0]
+            }
+        } else {
+            $folder = Get-Folder $data
+        }
+        if ($folder) {
+            $list = New-Object System.Collections.Generic.List[object]
+            if ($null -ne $folder.shortcuts) {
+                foreach ($s in $folder.shortcuts) {
+                    if ($null -ne $s) { [void]$list.Add($s) }
+                }
+            }
+            if ($FromIndex -ge 0 -and $ToIndex -ge 0 -and $FromIndex -lt $list.Count -and $ToIndex -lt $list.Count -and $FromIndex -ne $ToIndex) {
+                $item = $list[$FromIndex]
+                $list.RemoveAt($FromIndex)
+                $list.Insert($ToIndex, $item)
+                $folder.shortcuts = $list.ToArray()
+                Save-Data $data
+                $sync = Write-Launcher $data
+                Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+            }
+        }
+        exit 0
+    }
     "SyncMonitors" { Write-MonitorMetrics; Refresh-Skin $data; exit 0 }
-    "ResetLayout" { }
+    "ResetLayout" {
+        Save-Data $data
+        $sync = Write-Launcher $data
+
+        $originX = 0
+        $originY = 0
+        try {
+            $mons = [MonitorMetricsHelper]::GetMonitors()
+            if ($null -ne $mons) {
+                foreach ($m in $mons) {
+                    if ($m.IsPrimary) {
+                        $originX = [int]$m.WorkX
+                        $originY = [int]$m.WorkY
+                        break
+                    }
+                }
+            }
+        } catch {}
+
+        $fSize = if ($data.PSObject.Properties['folderSize'] -and $null -ne $data.folderSize) { [int]$data.folderSize } else { 100 }
+        $fSize = [Math]::Max(60, [Math]::Min(150, $fSize))
+        $gridScale = [Math]::Max(1.0, [Math]::Round($fSize / 100.0, 2))
+        $allNames = [string[]](Get-FolderDirectoryNames $data.folders)
+        $gridPositions = @{}
+
+        for ($i = 0; $i -lt $allNames.Length; $i++) {
+            $fn = $allNames[$i]
+            $gx = $originX + 36 + (($i % 5) * [int][Math]::Round(124 * $gridScale))
+            $gy = $originY + 18 + ([Math]::Floor($i / 5) * [int][Math]::Round(100 * $gridScale))
+            $gridPositions[$fn] = @{ X = [int]$gx; Y = [int]$gy }
+
+            # Keep fallback WindowX/WindowY in Folder.ini aligned with reset grid
+            $iniPath = Join-Path $FolderRoot "$fn\Folder.ini"
+            if (Test-Path -LiteralPath $iniPath) {
+                try {
+                    $raw = Read-IniText $iniPath
+                    $updated = [Regex]::Replace($raw, '(?m)^WindowX=.*$', "WindowX=$gx")
+                    $updated = [Regex]::Replace($updated, '(?m)^WindowY=.*$', "WindowY=$gy")
+                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
+                        Write-IniText $iniPath $updated
+                    }
+                } catch {}
+            }
+        }
+
+        Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $gridPositions
+
+        if (!($data.PSObject.Properties['foldersHidden'] -and [bool]$data.foldersHidden) -and $allNames.Length -gt 0) {
+            $skinName = Get-RootConfigName
+            $moveBangs = New-Object System.Collections.Generic.List[string]
+            foreach ($fn in $allNames) {
+                $pos = $gridPositions[$fn]
+                $cfg = "$skinName\Folders\$fn"
+                $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"]")
+            }
+            Start-Sleep -Milliseconds 120
+            Invoke-RainmeterBangs $moveBangs.ToArray() -Wait
+        }
+        exit 0
+    }
     "Initialize" {
         $shell = $null
         try {
@@ -5801,7 +5889,7 @@ switch ($Action) {
 
 Save-Data $data
 $sync = Write-Launcher $data
-if ($Action -in @("ResetLayout", "Initialize")) {
+if ($Action -eq "Initialize") {
     Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
 } else {
     Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
