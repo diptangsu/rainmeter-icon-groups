@@ -296,13 +296,15 @@ function ApplyLabelMode(mode)
             pinBang .. '[!Redraw]'
         )
     elseif mode == 'Hover' then
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
+        local aVal = isOpen and 1 or 0
+        local a255 = isOpen and 255 or 0
+        labelAlpha = aVal
+        labelTarget = aVal
+        lastLabelAlpha = a255
         SKIN:Bang(
             '[!SetVariable FolderLabelMode "Hover"]' ..
             '[!SetVariable FolderLabelHidden 0]' ..
-            '[!SetVariable FolderLabelAlpha 0]' ..
+            '[!SetVariable FolderLabelAlpha ' .. a255 .. ']' ..
             '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
             '[!ShowMeter FolderLabel][!UpdateMeter FolderLabel]' ..
             pinBang .. '[!Redraw]'
@@ -323,10 +325,10 @@ function ApplyLabelMode(mode)
 end
 
 function FolderMouseOver()
-    if isOpen or animState ~= "idle" then return end
-    if GetFolderLabelMode() ~= 'Hover' then return end
     folderHoverActive = true
     folderLeaveDeadline = 0
+    if isOpen or animState ~= "idle" then return end
+    if GetFolderLabelMode() ~= 'Hover' then return end
     if labelTarget == 1 and labelAlpha == 1 then return end
     labelTarget = 1
     labelStartAlpha = labelAlpha or 0
@@ -336,11 +338,6 @@ end
 
 function FolderMouseLeave()
     if GetFolderLabelMode() ~= 'Hover' then
-        folderHoverActive = false
-        folderLeaveDeadline = 0
-        return
-    end
-    if isOpen then
         folderHoverActive = false
         folderLeaveDeadline = 0
         return
@@ -355,10 +352,6 @@ function SkinMouseLeave()
     folderLeaveDeadline = 0
     if GetFolderLabelMode() ~= 'Hover' then return end
     if isOpen then
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        SKIN:Bang('[!SetVariable FolderLabelAlpha 0][!UpdateMeter FolderLabel][!Redraw]')
         return
     end
     if labelTarget == 0 and labelAlpha == 0 then return end
@@ -369,8 +362,10 @@ function SkinMouseLeave()
 end
 
 function TogglePanel()
+    folderHoverActive = true
+    folderLeaveDeadline = 0
     if isOpen and animState ~= "closing" then
-        ClosePanel()
+        ClosePanel(true)
     else
         OpenPanel()
     end
@@ -1030,6 +1025,22 @@ function ApplyAnimFrame(p, skipRedraw)
 end
 
 function Update()
+    -- Debounced leave check for desktop folder hover state (stays accurate while open or animating)
+    if folderLeaveDeadline and folderLeaveDeadline > 0 then
+        if GetFolderLabelMode() ~= 'Hover' then
+            folderLeaveDeadline = 0
+            folderHoverActive = false
+        elseif clock() >= folderLeaveDeadline then
+            folderLeaveDeadline = 0
+            folderHoverActive = false
+            if not isOpen and animState == "idle" and (labelTarget ~= 0 or labelAlpha ~= 0) then
+                labelTarget = 0
+                labelStartAlpha = labelAlpha or 0
+                labelStartTime = clock()
+            end
+        end
+    end
+
     if animState ~= "idle" then
         local elapsed = clock() - animStartTime
         if animState == "opening" then
@@ -1040,11 +1051,12 @@ function Update()
                 local finalAnimBang = ApplyAnimFrame(1, true) or ''
                 local hitBang = BuildShowCurrentHitboxesBang()
                 local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
+                local nextDiv = (folderLeaveDeadline and folderLeaveDeadline > 0) and 1 or -1
                 SKIN:Bang(
                     finalAnimBang ..
                     hitBang ..
                     '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes]' .. pagerUpdate ..
-                    '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle][!Redraw]'
+                    '[!SetOption MeasureToggle UpdateDivider ' .. nextDiv .. '][!UpdateMeasure MeasureToggle][!Redraw]'
                 )
                 return
             end
@@ -1064,26 +1076,10 @@ function Update()
         return
     end
 
-    -- Debounced leave check for desktop folder hover label
-    if folderLeaveDeadline and folderLeaveDeadline > 0 then
-        if isOpen or GetFolderLabelMode() ~= 'Hover' then
-            folderLeaveDeadline = 0
-            folderHoverActive = false
-        elseif clock() >= folderLeaveDeadline then
-            folderLeaveDeadline = 0
-            folderHoverActive = false
-            if labelTarget ~= 0 or labelAlpha ~= 0 then
-                labelTarget = 0
-                labelStartAlpha = labelAlpha or 0
-                labelStartTime = clock()
-            end
-        end
-    end
-
     -- Smooth hover fades when panel is idle (shortcut hover + desktop folder hover label)
     local hoverBusy = (hoverAlpha ~= hoverTarget)
     local labelBusy = (not isOpen and labelAlpha ~= labelTarget and GetFolderLabelMode() == 'Hover')
-    local leavePending = (not isOpen and folderLeaveDeadline ~= nil and folderLeaveDeadline > 0)
+    local leavePending = (folderLeaveDeadline ~= nil and folderLeaveDeadline > 0)
 
     if hoverBusy or labelBusy or leavePending then
         local bangs = {}
@@ -1760,12 +1756,11 @@ function OpenPanel()
 
     local labelOpenBang = ''
     if GetFolderLabelMode() == 'Hover' then
-        folderHoverActive = false
         folderLeaveDeadline = 0
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        labelOpenBang = '[!SetVariable FolderLabelAlpha 0][!UpdateMeter FolderLabel]'
+        labelAlpha = 1
+        labelTarget = 1
+        lastLabelAlpha = 255
+        labelOpenBang = '[!SetVariable FolderLabelAlpha 255][!UpdateMeter FolderLabel]'
     end
 
     local setupBang =
@@ -1830,8 +1825,15 @@ function OpenPanel()
     end
 end
 
-function ClosePanel()
+function ClosePanel(fromFolderClick)
     if not isOpen or animState == "closing" then return end
+    if fromFolderClick then
+        folderHoverActive = true
+        folderLeaveDeadline = 0
+    else
+        folderHoverActive = false
+        folderLeaveDeadline = 0
+    end
     if selectedIdx >= 0 then
         RestoreIcon(selectedIdx)
         selectedIdx = -1
@@ -1891,19 +1893,37 @@ function FinishClose(immediate)
     cachedPanelH = basePanelH
 
     local labelCloseBang = ''
+    local keepDividerForLeave = false
     if GetFolderLabelMode() == 'Hover' then
-        folderHoverActive = false
-        folderLeaveDeadline = 0
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        labelCloseBang = '[!SetVariable FolderLabelAlpha 0]'
+        if immediate then
+            folderHoverActive = false
+            folderLeaveDeadline = 0
+            labelAlpha = 0
+            labelTarget = 0
+            lastLabelAlpha = 0
+            labelCloseBang = '[!SetVariable FolderLabelAlpha 0]'
+        elseif folderHoverActive then
+            labelAlpha = 1
+            labelTarget = 1
+            lastLabelAlpha = 255
+            labelCloseBang = '[!SetVariable FolderLabelAlpha 255]'
+            if folderLeaveDeadline and folderLeaveDeadline > 0 then
+                keepDividerForLeave = true
+            end
+        else
+            folderLeaveDeadline = 0
+            labelAlpha = 0
+            labelTarget = 0
+            lastLabelAlpha = 0
+            labelCloseBang = '[!SetVariable FolderLabelAlpha 0]'
+        end
     end
 
     local restoreGridBang = wasPaginated and BuildPageLayoutBang(false) or ''
     local restoreMove = needsMove and ('[!KeepOnScreen 0][!Move ' .. savedOrigX .. ' ' .. savedOrigY .. ']') or ''
     local maskPre = needsMove and '[!SetTransparency 0]' or ''
     local maskPost = needsMove and '[!SetTransparency 255]' or ''
+    local finalDivider = keepDividerForLeave and 1 or -1
 
     pendingRestore = false
     didMove = false
@@ -1922,7 +1942,7 @@ function FinishClose(immediate)
         '[!SetVariable PanelMatrix "1;0;0;1;0;0"]' ..
         '[!SetVariable IconOffsetX 0][!SetVariable IconOffsetY 0]' ..
         '[!SetVariable PanelX ' .. fm.defaultPanelX .. '][!SetVariable PanelY ' .. fm.defaultPanelY .. ']' ..
-        '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
+        '[!SetOption MeasureToggle UpdateDivider ' .. finalDivider .. '][!UpdateMeasure MeasureToggle]' ..
         '[!KeepOnScreen 0][!UpdateMeter *][!Redraw]' ..
         restoreMove ..
         '[!Draggable 1]' ..
