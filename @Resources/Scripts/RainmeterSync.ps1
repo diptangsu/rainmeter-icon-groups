@@ -902,15 +902,20 @@ function Refresh-Skin {
         [IO.File]::WriteAllLines($stateFile, $allCurrent, $Utf8NoBom)
     } catch {}
 
-    # 1. Batch deactivate removed skins and instantly close any open popups on existing target skins
+    $isHidden = ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden)
+    $hasNewFolders = ($created.Length -gt 0)
+
+    # 1. Deactivate removed skins (and close open popups before !RefreshApp or when folders are hidden)
     $preBangs = New-Object System.Collections.Generic.List[string]
     foreach ($rem in $removed) {
         $preBangs.Add("[!DeactivateConfig `"$skinName\Folders\$rem`"]")
     }
-    foreach ($folderName in $targets) {
-        if (!$createdSet.Contains($folderName)) {
-            $cfg = "$skinName\Folders\$folderName"
-            $preBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+    if ($hasNewFolders -or $isHidden) {
+        foreach ($folderName in $targets) {
+            if (!$createdSet.Contains($folderName)) {
+                $cfg = "$skinName\Folders\$folderName"
+                $preBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+            }
         }
     }
     if ($preBangs.Count -gt 0) {
@@ -919,13 +924,12 @@ function Refresh-Skin {
 
     # 2. Rainmeter caches its skin directory index on startup; trigger !RefreshApp whenever
     #    a brand-new folder directory was created so !ActivateConfig recognizes it immediately.
-    $hasNewFolders = ($created.Length -gt 0)
     if ($hasNewFolders) {
         Invoke-RainmeterBangs ([string[]]@("!RefreshApp")) -Wait
         Start-Sleep -Milliseconds 600
     }
 
-    if ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden) {
+    if ($isHidden) {
         if ($null -ne $CreatedPositions -and $CreatedPositions.Count -gt 0) {
             $foldersArr = @($Data.folders)
             $dirNames = [string[]](Get-FolderDirectoryNames $foldersArr)
@@ -944,11 +948,10 @@ function Refresh-Skin {
         return
     }
     if ($targets.Length -eq 0) { return }
-    if (!$hasNewFolders) {
-        Start-Sleep -Milliseconds 120
-    }
 
-    # 3. Activate and position/refresh target skins from updated Folder.ini
+    # 3. Refresh existing folders in one atomic pass (no 160ms gap for clicks to race),
+    #    and hide-move-show newly created folders so they never flash at (0, 0).
+    $existingRefreshBangs = New-Object System.Collections.Generic.List[string]
     $activateBangs = New-Object System.Collections.Generic.List[string]
     $postBangs = New-Object System.Collections.Generic.List[string]
     $createdActivateBangs = New-Object System.Collections.Generic.List[string]
@@ -969,15 +972,18 @@ function Refresh-Skin {
                 $postBangs.Add($moveBang)
                 $createdPostBangs.Add($moveBang)
             } else {
-                $activateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
-                $postBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                $existingRefreshBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"][!ActivateConfig `"$cfg`" `"Folder.ini`"][!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
             }
         }
     }
 
+    if ($existingRefreshBangs.Count -gt 0) {
+        Invoke-RainmeterBangs $existingRefreshBangs.ToArray() -Wait
+    }
+
     if ($activateBangs.Count -gt 0) {
         Invoke-RainmeterBangs $activateBangs.ToArray() -Wait
-        Start-Sleep -Milliseconds $(if ($hasNewFolders) { 180 } else { 40 })
+        Start-Sleep -Milliseconds 180
         Invoke-RainmeterBangs $postBangs.ToArray() -Wait
     }
 

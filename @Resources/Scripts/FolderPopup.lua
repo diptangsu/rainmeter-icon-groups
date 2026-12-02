@@ -75,6 +75,43 @@ local function LoadMonitorMetrics()
     return nil
 end
 
+local function GetShiftGuardPath()
+    local resPath = SKIN:GetVariable('@')
+    local fid = (SKIN:GetVariable('FolderID') or ''):gsub('[^%w_%-]', '')
+    if not resPath or resPath == '' or fid == '' then return nil end
+    return resPath .. 'ShiftGuard_' .. fid .. '.tmp'
+end
+
+local function WriteShiftGuard(x, y)
+    local p = GetShiftGuardPath()
+    if not p or x == nil or y == nil then return end
+    local f = io.open(p, 'w')
+    if f then
+        f:write(tostring(x) .. ',' .. tostring(y))
+        f:close()
+    end
+end
+
+local function ClearShiftGuard()
+    local p = GetShiftGuardPath()
+    if p then pcall(os.remove, p) end
+end
+
+local function ConsumeShiftGuard()
+    local p = GetShiftGuardPath()
+    if not p then return nil, nil end
+    local f = io.open(p, 'r')
+    if not f then return nil, nil end
+    local raw = f:read('*a') or ''
+    f:close()
+    pcall(os.remove, p)
+    local gx, gy = raw:match('^%s*(-?%d+)%s*,%s*(-?%d+)%s*$')
+    if gx and gy then
+        return tonumber(gx), tonumber(gy)
+    end
+    return nil, nil
+end
+
 local function GetFolderMetrics(fsOverride)
     local fs = tonumber(fsOverride) or tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
     if fs < 0.5 then fs = 0.5 elseif fs > 2.0 then fs = 2.0 end
@@ -263,8 +300,30 @@ function Initialize()
     labelStartTime = 0
     labelStartAlpha = labelAlpha
 
-    local initTail = (initSizeBangs ~= '') and (initSizeBangs .. '[!UpdateMeter *][!Redraw]') or ''
-    SKIN:Bang('[!SetTransparency 255][!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' .. initTail)
+    local guardX, guardY = ConsumeShiftGuard()
+    local guardPre = ''
+    local guardMove = ''
+    if guardX ~= nil and guardY ~= nil then
+        savedOrigX = guardX
+        savedOrigY = guardY
+        guardPre = '[!SetTransparency 0]'
+        guardMove = '[!KeepOnScreen 0][!Move ' .. guardX .. ' ' .. guardY .. ']'
+    end
+
+    local initTail = ''
+    if initSizeBangs ~= '' then
+        initTail = initSizeBangs .. '[!UpdateMeter *][!Redraw]'
+    elseif guardMove ~= '' then
+        initTail = '[!UpdateMeter *][!Redraw]'
+    end
+
+    SKIN:Bang(
+        guardPre ..
+        '[!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
+        initTail ..
+        guardMove ..
+        '[!SetTransparency 255]'
+    )
 end
 
 local function GetFolderLabelMode()
@@ -1525,6 +1584,7 @@ function SetFolderSizeScale(newScale)
         lastAnchoredSkinY = targetY
         savedOrigX = targetX
         savedOrigY = targetY
+        ClearShiftGuard()
         moveBang = '[!KeepOnScreen 0][!Move ' .. targetX .. ' ' .. targetY .. ']'
     end
 
@@ -1781,7 +1841,10 @@ function OpenPanel()
     local moveBang = ''
     if newSkinX ~= nil and newSkinY ~= nil and (newSkinX ~= skinX or newSkinY ~= skinY) then
         didMove = true
+        WriteShiftGuard(savedOrigX, savedOrigY)
         moveBang = '[!Move ' .. newSkinX .. ' ' .. newSkinY .. ']'
+    else
+        ClearShiftGuard()
     end
 
     sizeAnchorCX, sizeAnchorCY, lastAnchoredSkinX, lastAnchoredSkinY = nil, nil, nil, nil
@@ -1925,6 +1988,10 @@ function FinishClose(immediate)
     local maskPost = needsMove and '[!SetTransparency 255]' or ''
     local finalDivider = keepDividerForLeave and 1 or -1
 
+    if not immediate or not needsMove then
+        ClearShiftGuard()
+    end
+
     pendingRestore = false
     didMove = false
     sizeAnchorCX, sizeAnchorCY, lastAnchoredSkinX, lastAnchoredSkinY = nil, nil, nil, nil
@@ -1966,8 +2033,14 @@ function ClosePanelInstant()
         if (pendingRestore or didMove) and savedOrigX ~= nil and savedOrigY ~= nil then
             restoreX, restoreY = savedOrigX, savedOrigY
         else
-            restoreX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-            restoreY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
+            local gx, gy = ConsumeShiftGuard()
+            if gx ~= nil and gy ~= nil then
+                restoreX, restoreY = gx, gy
+                savedOrigX, savedOrigY = gx, gy
+            else
+                restoreX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
+                restoreY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
+            end
         end
         pendingRestore = false
         didMove = false
