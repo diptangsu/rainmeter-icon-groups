@@ -238,7 +238,6 @@ end
 
 function OnAppLaunched(idx)
     ClosePanel()
-    RunVerifyShortcut(idx, false)
 end
 
 function LaunchMissingApp(idx)
