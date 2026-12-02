@@ -264,7 +264,7 @@ function Initialize()
     labelStartAlpha = labelAlpha
 
     local initTail = (initSizeBangs ~= '') and (initSizeBangs .. '[!UpdateMeter *][!Redraw]') or ''
-    SKIN:Bang('[!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' .. initTail)
+    SKIN:Bang('[!SetTransparency 255][!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' .. initTail)
 end
 
 local function GetFolderLabelMode()
@@ -1016,29 +1016,20 @@ function ApplyAnimFrame(p, skipRedraw)
     end
 
     if #bangs > 0 then
-        if not skipRedraw then
-            if totalPages > 1 then
-                bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PagerMeters][!Redraw]'
-            else
-                bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!Redraw]'
-            end
+        if skipRedraw then
+            return concat(bangs)
+        end
+        if totalPages > 1 then
+            bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PagerMeters][!Redraw]'
+        else
+            bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!Redraw]'
         end
         SKIN:Bang(concat(bangs))
     end
+    return ''
 end
 
 function Update()
-    if pendingRestore then
-        pendingRestore = false
-        local moveBang = ''
-        if savedOrigX ~= nil and savedOrigY ~= nil then
-            moveBang = '[!KeepOnScreen 0][!Move ' .. savedOrigX .. ' ' .. savedOrigY .. ']'
-        end
-        didMove = false
-        SKIN:Bang(moveBang .. '[!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle][!Redraw]')
-        return
-    end
-
     if animState ~= "idle" then
         local elapsed = clock() - animStartTime
         if animState == "opening" then
@@ -1046,10 +1037,11 @@ function Update()
             if p >= 1 then
                 animProgress = 1
                 animState = "idle"
-                ApplyAnimFrame(1, true)
+                local finalAnimBang = ApplyAnimFrame(1, true) or ''
                 local hitBang = BuildShowCurrentHitboxesBang()
                 local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
                 SKIN:Bang(
+                    finalAnimBang ..
                     hitBang ..
                     '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes]' .. pagerUpdate ..
                     '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle][!Redraw]'
@@ -1426,15 +1418,20 @@ local function GetSharedSeams(activeMon, monitors)
     return seamL, seamR, seamT, seamB
 end
 
-local function GetAnimationOverhang(style, panelW, panelH)
+local function GetAnimationOverhang(style, panelW, panelH, isOpenLeft)
     -- Base headroom for [PanelGlow] outer drop-shadow halo + [PanelBackground] Padding=2,2,2,2
     local overL, overR, overT, overB = GLOW_PAD_L, GLOW_PAD_R, GLOW_PAD_T, GLOW_PAD_B
     if style == 'ElasticBounce' then
-        -- Peak scale ~1.057x
+        -- Peak scale ~1.057x; expands rightward when openLeft=false, leftward when openLeft=true
         local extraW = ceil(panelW * 0.058)
         local extraH = ceil(panelH * 0.058)
-        overL = overL + extraW
-        overR = overR + extraW
+        if isOpenLeft then
+            overL = overL + extraW
+            overR = overR + 4
+        else
+            overL = overL + 3
+            overR = overR + extraW
+        end
         overT = overT + extraH
         overB = overB + extraH
     elseif style == 'Settle' then
@@ -1462,11 +1459,23 @@ function SetFolderSizeScale(newScale)
     local oldFs = tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
     if oldFs < 0.5 then oldFs = 0.5 elseif oldFs > 2.0 then oldFs = 2.0 end
 
-    if isOpen or pendingRestore then
+    -- Capture the true closed coordinate BEFORE closing an open/shifted popup
+    local curX, curY = nil, nil
+    if (isOpen or pendingRestore or didMove) and savedOrigX ~= nil and savedOrigY ~= nil then
+        curX, curY = savedOrigX, savedOrigY
+        sizeAnchorCX = nil
+        sizeAnchorCY = nil
+        lastAnchoredSkinX = nil
+        lastAnchoredSkinY = nil
         ClosePanelInstant()
+    else
+        if isOpen or pendingRestore then
+            ClosePanelInstant()
+        end
+        curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
+        curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
     end
 
-    -- Clear hover label fade when resizing from Settings so Hover mode stays clean
     folderHoverActive = false
     folderLeaveDeadline = 0
     local lblBang = ''
@@ -1482,10 +1491,7 @@ function SetFolderSizeScale(newScale)
         lblBang = '[!SetVariable FolderLabelHidden 1][!SetVariable FolderLabelAlpha 0][!HideMeter FolderLabel]'
     end
 
-    local curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-    local curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
     local moveBang = ''
-
     if curX ~= nil and curY ~= nil then
         local oldFm = GetFolderMetrics(oldFs)
         local newFm = GetFolderMetrics(nextFs)
@@ -1494,7 +1500,6 @@ function SetFolderSizeScale(newScale)
         local effScaleX = (activeMon and activeMon.effScaleX) or 1.0
         local effScaleY = (activeMon and activeMon.effScaleY) or 1.0
 
-        -- Reuse the exact anchor center across continuous slider ticks to eliminate cumulative rounding drift
         if sizeAnchorCX == nil or lastAnchoredSkinX == nil or abs(curX - lastAnchoredSkinX) > 2 or abs(curY - lastAnchoredSkinY) > 2 then
             sizeAnchorCX = curX + (oldFm.centerX * effScaleX)
             sizeAnchorCY = curY + (oldFm.iconCenterY * effScaleY)
@@ -1503,7 +1508,6 @@ function SetFolderSizeScale(newScale)
         local targetX = floor(sizeAnchorCX - (newFm.centerX * effScaleX) + 0.5)
         local targetY = floor(sizeAnchorCY - (newFm.iconCenterY * effScaleY) + 0.5)
 
-        -- Keep the visible squircle itself inside the active monitor work area (never clipping off right/bottom edge)
         if activeMon then
             local iconLeft_s = newFm.iconX * effScaleX
             local iconRight_s = (newFm.iconX + newFm.sq) * effScaleX
@@ -1523,16 +1527,20 @@ function SetFolderSizeScale(newScale)
 
         lastAnchoredSkinX = targetX
         lastAnchoredSkinY = targetY
+        savedOrigX = targetX
+        savedOrigY = targetY
         moveBang = '[!KeepOnScreen 0][!Move ' .. targetX .. ' ' .. targetY .. ']'
     end
 
+    local hideMove = (moveBang ~= '' and curX ~= nil and (lastAnchoredSkinX ~= curX or lastAnchoredSkinY ~= curY))
     SKIN:Bang(
+        (hideMove and '[!SetTransparency 0]' or '') ..
         '[!KeepOnScreen 0]' ..
         '[!SetVariable FolderSizeScale ' .. nextFs .. ']' ..
         lblBang ..
-        '[!UpdateMeter *]' ..
+        '[!UpdateMeter *][!Redraw]' ..
         moveBang ..
-        '[!Redraw]'
+        (hideMove and '[!SetTransparency 255]' or '')
     )
 end
 
@@ -1700,6 +1708,9 @@ function OpenPanel()
             desiredPopupY_s = minPopupY_s
         end
 
+        -- Recompute directional overhang once openLeft is known so normal folders stay at iconOffsetX = 0
+        overL, overR, overT, overB = GetAnimationOverhang(cachedStyle, cachedPanelW, cachedPanelH, openLeft)
+
         -- Solve (newSkinX, iconOffsetX, panelX) keeping iconOffsetX >= 0 and icon pixel-locked
         local minLocalPanelX = max(defPanelX, overL + 2)
         local candSkinX = floor(desiredPopupX_s - (minLocalPanelX * effScaleX) + 0.5)
@@ -1778,24 +1789,44 @@ function OpenPanel()
         moveBang = '[!Move ' .. newSkinX .. ' ' .. newSkinY .. ']'
     end
 
+    sizeAnchorCX, sizeAnchorCY, lastAnchoredSkinX, lastAnchoredSkinY = nil, nil, nil, nil
     lastScale, lastAlpha, lastShiftX, lastShiftY, lastMatrix = -1, -1, -9999, -9999, ''
+
+    local maskPre = (moveBang ~= '') and '[!SetTransparency 0]' or ''
+    local maskPost = (moveBang ~= '') and '[!SetTransparency 255]' or ''
 
     if cachedStyle == 'None' then
         animState = "idle"
         animProgress = 1
         local pageBang = (totalPages > 1) and BuildPageLayoutBang(true) or '[!HideMeterGroup PagerMeters][!ShowMeterGroup PanelHitboxes]'
-        SKIN:Bang(setupBang .. pageBang)
-        ApplyAnimFrame(1, true)
-        SKIN:Bang('[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle][!UpdateMeter *][!Redraw]' .. moveBang)
+        local animBang = ApplyAnimFrame(1, true) or ''
+        SKIN:Bang(
+            maskPre ..
+            setupBang ..
+            pageBang ..
+            animBang ..
+            '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
+            '[!UpdateMeter *][!Redraw]' ..
+            moveBang ..
+            maskPost
+        )
     else
         animState = "opening"
         animStartProgress = (animProgress > 0 and animProgress < 1) and animProgress or 0.12
         animProgress = animStartProgress
         animStartTime = clock()
         local pageBang = (totalPages > 1) and BuildPageLayoutBang(false) or '[!HideMeterGroup PagerMeters][!HideMeterGroup PanelHitboxes]'
-        SKIN:Bang(setupBang .. pageBang)
-        ApplyAnimFrame(animProgress, true)
-        SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle][!UpdateMeter *][!Redraw]' .. moveBang)
+        local animBang = ApplyAnimFrame(animProgress, true) or ''
+        SKIN:Bang(
+            maskPre ..
+            setupBang ..
+            pageBang ..
+            animBang ..
+            '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]' ..
+            '[!UpdateMeter *][!Redraw]' ..
+            moveBang ..
+            maskPost
+        )
     end
 end
 
@@ -1870,7 +1901,16 @@ function FinishClose(immediate)
     end
 
     local restoreGridBang = wasPaginated and BuildPageLayoutBang(false) or ''
-    local resetBang =
+    local restoreMove = needsMove and ('[!KeepOnScreen 0][!Move ' .. savedOrigX .. ' ' .. savedOrigY .. ']') or ''
+    local maskPre = needsMove and '[!SetTransparency 0]' or ''
+    local maskPost = needsMove and '[!SetTransparency 255]' or ''
+
+    pendingRestore = false
+    didMove = false
+    sizeAnchorCX, sizeAnchorCY, lastAnchoredSkinX, lastAnchoredSkinY = nil, nil, nil, nil
+
+    SKIN:Bang(
+        maskPre ..
         restoreDim ..
         restoreGridBang ..
         labelCloseBang ..
@@ -1882,20 +1922,12 @@ function FinishClose(immediate)
         '[!SetVariable PanelMatrix "1;0;0;1;0;0"]' ..
         '[!SetVariable IconOffsetX 0][!SetVariable IconOffsetY 0]' ..
         '[!SetVariable PanelX ' .. fm.defaultPanelX .. '][!SetVariable PanelY ' .. fm.defaultPanelY .. ']' ..
-        '[!KeepOnScreen 0][!UpdateMeter *][!Redraw]'
-
-    if needsMove and not immediate then
-        pendingRestore = true
-        SKIN:Bang(resetBang .. '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
-    else
-        pendingRestore = false
-        didMove = false
-        SKIN:Bang('[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' .. resetBang)
-        if needsMove then
-            SKIN:Bang('[!KeepOnScreen 0][!Move ' .. savedOrigX .. ' ' .. savedOrigY .. '][!Redraw]')
-        end
-        SKIN:Bang('[!Draggable 1]')
-    end
+        '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
+        '[!KeepOnScreen 0][!UpdateMeter *][!Redraw]' ..
+        restoreMove ..
+        '[!Draggable 1]' ..
+        maskPost
+    )
 end
 
 function ClosePanelInstant()

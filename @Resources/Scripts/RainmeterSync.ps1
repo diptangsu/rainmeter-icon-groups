@@ -957,18 +957,19 @@ function Refresh-Skin {
         $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
         if (Test-Path $iniPath) {
             $cfg = "$skinName\Folders\$folderName"
-            $activateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
             if ($createdSet.Contains($folderName)) {
+                $activateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"][!Hide `"$cfg`"]")
                 $createdActivateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
                 if ($null -ne $CreatedPositions -and $CreatedPositions.ContainsKey($folderName)) {
                     $pos = $CreatedPositions[$folderName]
-                    $moveBang = "[!KeepOnScreen 0 `"$cfg`"][!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"]"
+                    $moveBang = "[!KeepOnScreen 0 `"$cfg`"][!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"][!Show `"$cfg`"]"
                 } else {
-                    $moveBang = "[!Draggable 1 `"$cfg`"][!KeepOnScreen 0 `"$cfg`"]"
+                    $moveBang = "[!Draggable 1 `"$cfg`"][!KeepOnScreen 0 `"$cfg`"][!Show `"$cfg`"]"
                 }
                 $postBangs.Add($moveBang)
                 $createdPostBangs.Add($moveBang)
             } else {
+                $activateBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
                 $postBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
             }
         }
@@ -1133,17 +1134,20 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
             $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
             if (Test-Path $iniPath) {
                 $cfg = "$rootCfg\Folders\$folderName"
-                $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"]")
                 $fObj = if ($i -lt $foldersArr.Count) { $foldersArr[$i] } else { $null }
                 if ($null -ne $fObj -and $fObj.PSObject.Properties['pendingX'] -and $fObj.PSObject.Properties['pendingY'] -and $null -ne $fObj.pendingX -and $null -ne $fObj.pendingY) {
-                    $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($fObj.pendingX) $($fObj.pendingY) `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                    $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"][!Hide `"$cfg`"]")
+                    $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($fObj.pendingX) $($fObj.pendingY) `"$cfg`"][!Draggable 1 `"$cfg`"][!Show `"$cfg`"]")
                     $fObj.PSObject.Properties.Remove('pendingX')
                     $fObj.PSObject.Properties.Remove('pendingY')
                     $clearedPending = $true
                 } elseif ($null -eq (Get-RainmeterSkinPosition $cfg)) {
                     if ($null -eq $primaryOrigin) { $primaryOrigin = Get-PrimaryWorkOrigin }
                     $defPos = Get-DefaultFolderGridPosition $i $fSizeNum $primaryOrigin
-                    $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($defPos.X) $($defPos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                    $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"][!Hide `"$cfg`"]")
+                    $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($defPos.X) $($defPos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"][!Show `"$cfg`"]")
+                } else {
+                    $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"][!Show `"$cfg`"]")
                 }
             }
         }

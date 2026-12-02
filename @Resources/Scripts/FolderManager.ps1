@@ -329,17 +329,26 @@ switch ($Action) {
             $gridPositions[$allNames[$i]] = Get-DefaultFolderGridPosition $i $fSizeNum $primaryOrigin
         }
 
+        $isHidden = ($data.PSObject.Properties['foldersHidden'] -and [bool]$data.foldersHidden)
+        $skinName = Get-RootConfigName
+        if (!$isHidden -and $allNames.Length -gt 0) {
+            $hideBangs = New-Object System.Collections.Generic.List[string]
+            foreach ($fn in $allNames) {
+                $hideBangs.Add("[!Hide `"$skinName\Folders\$fn`"]")
+            }
+            Invoke-RainmeterBangs $hideBangs.ToArray() -Wait
+        }
+
         Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $gridPositions
 
-        if (!($data.PSObject.Properties['foldersHidden'] -and [bool]$data.foldersHidden) -and $allNames.Length -gt 0) {
-            $skinName = Get-RootConfigName
+        if (!$isHidden -and $allNames.Length -gt 0) {
             $moveBangs = New-Object System.Collections.Generic.List[string]
             foreach ($fn in $allNames) {
                 $pos = $gridPositions[$fn]
                 $cfg = "$skinName\Folders\$fn"
-                $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                $moveBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Move $($pos.X) $($pos.Y) `"$cfg`"][!Draggable 1 `"$cfg`"][!Show `"$cfg`"]")
             }
-            Start-Sleep -Milliseconds 120
+            Start-Sleep -Milliseconds 80
             Invoke-RainmeterBangs $moveBangs.ToArray() -Wait
         }
         exit 0
