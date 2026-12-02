@@ -775,9 +775,39 @@ function Show-FolderManager([ref]$Data) {
     }
     $styleCard.Controls.Add($styleCardTitle)
 
+    # --- Card 1b: Desktop Folder Labels ---
+    $labelVisCard = New-Object ModernCard
+    $labelVisCard.Location = New-Object Drawing.Point(0, 166)
+    $labelVisCard.Size = New-Object Drawing.Size(680, 96)
+    $labelVisCard.CornerRadius = 10
+
+    $labelVisCardTitle = New-Object Windows.Forms.Label
+    $labelVisCardTitle.Text = "Desktop Folder Labels"
+    $labelVisCardTitle.Location = New-Object Drawing.Point(16, 13)
+    $labelVisCardTitle.Size = New-Object Drawing.Size(260, 20)
+    $labelVisCardTitle.Font = $fontSection
+
+    $labelModeDefs = @(
+        @{ Id = "Always"; Name = "Always Shown";  Sub = "Labels visible under folders" },
+        @{ Id = "Hover";  Name = "Show on Hover"; Sub = "Fade in label when hovered" },
+        @{ Id = "Hidden"; Name = "Icon Only";     Sub = "Hide desktop folder labels" }
+    )
+    $labelModeButtons = New-Object System.Collections.Generic.List[ModernButton]
+    foreach ($lmDef in $labelModeDefs) {
+        $lmb = New-Object ModernButton
+        $lmb.Text = $lmDef.Name
+        $lmb.Subtitle = $lmDef.Sub
+        $lmb.Tag = $lmDef.Id
+        $lmb.CornerRadius = 7
+        $lmb.Font = $fontBtn
+        [void]$labelModeButtons.Add($lmb)
+        $labelVisCard.Controls.Add($lmb)
+    }
+    $labelVisCard.Controls.Add($labelVisCardTitle)
+
     # --- Card 2: Shortcut Hover Feedback ---
     $hoverCard = New-Object ModernCard
-    $hoverCard.Location = New-Object Drawing.Point(0, 166)
+    $hoverCard.Location = New-Object Drawing.Point(0, 274)
     $hoverCard.Size = New-Object Drawing.Size(680, 148)
     $hoverCard.CornerRadius = 10
 
@@ -809,7 +839,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 3: Single-Click Selection Style ---
     $selCard = New-Object ModernCard
-    $selCard.Location = New-Object Drawing.Point(0, 326)
+    $selCard.Location = New-Object Drawing.Point(0, 434)
     $selCard.Size = New-Object Drawing.Size(680, 148)
     $selCard.CornerRadius = 10
 
@@ -842,7 +872,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 4: Popup Animation ---
     $animCard = New-Object ModernCard
-    $animCard.Location = New-Object Drawing.Point(0, 486)
+    $animCard.Location = New-Object Drawing.Point(0, 594)
     $animCard.Size = New-Object Drawing.Size(680, 188)
     $animCard.CornerRadius = 10
 
@@ -879,7 +909,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 5: Grid Layout & Density ---
     $layoutCard = New-Object ModernCard
-    $layoutCard.Location = New-Object Drawing.Point(0, 686)
+    $layoutCard.Location = New-Object Drawing.Point(0, 794)
     $layoutCard.Size = New-Object Drawing.Size(680, 148)
     $layoutCard.CornerRadius = 10
 
@@ -958,7 +988,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 6: Icon & Popup Size ---
     $sizeCard = New-Object ModernCard
-    $sizeCard.Location = New-Object Drawing.Point(0, 846)
+    $sizeCard.Location = New-Object Drawing.Point(0, 954)
     $sizeCard.Size = New-Object Drawing.Size(680, 138)
     $sizeCard.CornerRadius = 10
 
@@ -1020,7 +1050,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 7: Liquid Glass Opacity ---
     $opacityCard = New-Object ModernCard
-    $opacityCard.Location = New-Object Drawing.Point(0, 996)
+    $opacityCard.Location = New-Object Drawing.Point(0, 1104)
     $opacityCard.Size = New-Object Drawing.Size(680, 178)
     $opacityCard.CornerRadius = 10
 
@@ -1098,11 +1128,12 @@ function Show-FolderManager([ref]$Data) {
         $prevOpLabel,   $prevOpSlider,   $prevOpVal
     ))
 
-    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $hoverCard, $selCard, $animCard, $layoutCard, $sizeCard, $opacityCard))
+    $appearanceView.Controls.AddRange(@($appHeaderTitle, $appHeaderSub, $styleCard, $labelVisCard, $hoverCard, $selCard, $animCard, $layoutCard, $sizeCard, $opacityCard))
 
     function script:Layout-AppearanceCards {
         $availW = [Math]::Max(580, $appearanceView.ClientSize.Width - 6)
         $styleCard.Width = $availW
+        $labelVisCard.Width = $availW
         $hoverCard.Width = $availW
         $selCard.Width = $availW
         $animCard.Width = $availW
@@ -1126,6 +1157,10 @@ function Show-FolderManager([ref]$Data) {
 
         $tileW = [Math]::Floor(($availW - ($padX * 2) - ($gapX * 2)) / 3)
         $tileH = 42
+        for ($lIdx = 0; $lIdx -lt $labelModeButtons.Count; $lIdx++) {
+            $labelModeButtons[$lIdx].Location = New-Object Drawing.Point(($padX + ($lIdx * ($tileW + $gapX))), 42)
+            $labelModeButtons[$lIdx].Size = New-Object Drawing.Size($tileW, $tileH)
+        }
         for ($hIdx = 0; $hIdx -lt $hoverButtons.Count; $hIdx++) {
             $hc = $hIdx % 3
             $hr = [Math]::Floor($hIdx / 3)
@@ -1311,7 +1346,7 @@ function Show-FolderManager([ref]$Data) {
         $appHeaderTitle.BackColor = $t.Canvas; $appHeaderTitle.ForeColor = $t.TextPrimary
         $appHeaderSub.BackColor = $t.Canvas;   $appHeaderSub.ForeColor = $t.TextMuted
 
-        foreach ($card in @($styleCard, $hoverCard, $selCard, $animCard, $layoutCard, $sizeCard, $opacityCard)) {
+        foreach ($card in @($styleCard, $labelVisCard, $hoverCard, $selCard, $animCard, $layoutCard, $sizeCard, $opacityCard)) {
             $card.OuterBackColor = $t.Canvas
             $card.CardBackColor = $t.Card
             $card.BorderColor = $t.Border
@@ -1319,7 +1354,8 @@ function Show-FolderManager([ref]$Data) {
             $card.Invalidate()
         }
 
-        $styleCardTitle.BackColor = $t.Card;   $styleCardTitle.ForeColor = $t.TextPrimary
+        $styleCardTitle.BackColor = $t.Card;    $styleCardTitle.ForeColor = $t.TextPrimary
+        $labelVisCardTitle.BackColor = $t.Card; $labelVisCardTitle.ForeColor = $t.TextPrimary
         $hoverCardTitle.BackColor = $t.Card;   $hoverCardTitle.ForeColor = $t.TextPrimary
         $selCardTitle.BackColor = $t.Card;     $selCardTitle.ForeColor = $t.TextPrimary
         $animCardTitle.BackColor = $t.Card;    $animCardTitle.ForeColor = $t.TextPrimary
@@ -1331,6 +1367,7 @@ function Show-FolderManager([ref]$Data) {
         $layoutDivider.BackColor = $t.Divider
 
         foreach ($sb in $styleButtons) { Style-Btn $sb $t "Segment" $t.Card }
+        foreach ($lmb in $labelModeButtons) { Style-Btn $lmb $t "Segment" $t.Card }
         foreach ($hb in $hoverButtons) { Style-Btn $hb $t "Segment" $t.Card }
         foreach ($slb in $selButtons) { Style-Btn $slb $t "Segment" $t.Card }
         foreach ($ab in $animButtons) { Style-Btn $ab $t "Segment" $t.Card }
@@ -1608,6 +1645,12 @@ function Show-FolderManager([ref]$Data) {
         $curStyle = if ($Data.Value.PSObject.Properties['folderStyle'] -and $Data.Value.folderStyle) { [string]$Data.Value.folderStyle } else { "Squircle" }
         foreach ($sb in $styleButtons) {
             $sb.IsActive = ([string]$sb.Tag -eq $curStyle)
+        }
+
+        $curLabelMode = if ($Data.Value.PSObject.Properties['folderLabelMode'] -and $Data.Value.folderLabelMode) { [string]$Data.Value.folderLabelMode } else { "Always" }
+        if ($curLabelMode -notin @("Always", "Hover", "Hidden")) { $curLabelMode = "Always" }
+        foreach ($lmb in $labelModeButtons) {
+            $lmb.IsActive = ([string]$lmb.Tag -eq $curLabelMode)
         }
 
         $curHover = if ($Data.Value.PSObject.Properties['hoverStyle'] -and $Data.Value.hoverStyle) { [string]$Data.Value.hoverStyle } else { "Default" }
@@ -2393,6 +2436,46 @@ function Show-FolderManager([ref]$Data) {
         })
     }
 
+    foreach ($lmb in $labelModeButtons) {
+        $lmb.Add_Click({
+            param($sender, $e)
+            $chosenMode = [string]$sender.Tag
+            if ($chosenMode -notin @("Always", "Hover", "Hidden")) { return }
+            $curMode = if ($Data.Value.PSObject.Properties['folderLabelMode'] -and $Data.Value.folderLabelMode) { [string]$Data.Value.folderLabelMode } else { "Always" }
+            if ($curMode -eq $chosenMode) { return }
+
+            if ($Data.Value.PSObject.Properties['folderLabelMode']) { $Data.Value.folderLabelMode = $chosenMode }
+            else { $Data.Value | Add-Member -NotePropertyName "folderLabelMode" -NotePropertyValue $chosenMode -Force }
+
+            $skinName = Get-RootConfigName
+            $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
+
+            $allHaveLabelVars = ($folderNames.Length -gt 0)
+            foreach ($folderName in $folderNames) {
+                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                if (!(Test-Path $iniPath)) { $allHaveLabelVars = $false; break }
+                $rawCheck = Read-IniText $iniPath
+                if ($rawCheck -notmatch '(?m)^FolderLabelMode=' -or $rawCheck -notmatch '(?m)^FolderLabelHidden=' -or $rawCheck -notmatch '(?m)^FolderLabelAlpha=') { $allHaveLabelVars = $false; break }
+            }
+
+            if ($allHaveLabelVars) {
+                Save-Data $Data.Value
+                [void](Write-Launcher $Data.Value)
+                $bangList = New-Object System.Collections.Generic.List[string]
+                foreach ($folderName in $folderNames) {
+                    $cfg = "$skinName\Folders\$folderName"
+                    $bangList.Add("[!CommandMeasure MeasureToggle `"ApplyLabelMode('$chosenMode')`" `"$cfg`"]")
+                }
+                Invoke-RainmeterBangs $bangList.ToArray()
+            } else {
+                Commit-ManagerChanges
+            }
+
+            Sync-AppearanceSelections
+            $statusLabel.Text = "Applied '$($sender.Text)' desktop folder label setting."
+        })
+    }
+
     foreach ($hb in $hoverButtons) {
         $hb.Add_Click({
             param($sender, $e)
@@ -2637,8 +2720,7 @@ function Show-FolderManager([ref]$Data) {
 
         foreach ($folderName in $folderNames) {
             $cfg = "$skinName\Folders\$folderName"
-            $bangList.Add("[!SetVariable FolderSizeScale `"$fScaleStr`" `"$cfg`"]")
-            $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
+            $bangList.Add("[!CommandMeasure MeasureToggle `"SetFolderSizeScale($fScaleStr)`" `"$cfg`"]")
         }
 
         Invoke-RainmeterBangs $bangList.ToArray()

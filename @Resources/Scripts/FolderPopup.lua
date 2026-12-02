@@ -75,23 +75,30 @@ local function LoadMonitorMetrics()
     return nil
 end
 
-local function GetFolderMetrics()
-    local fs = tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
+local function GetFolderMetrics(fsOverride)
+    local fs = tonumber(fsOverride) or tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
     if fs < 0.5 then fs = 0.5 elseif fs > 2.0 then fs = 2.0 end
     local centerX = max(42, floor(56 * fs + 0.5))
     local sq = floor(48 * fs + 0.5)
-    local iconX = centerX - floor(24 * fs + 0.5)
+    local halfSq = floor(24 * fs + 0.5)
+    local iconX = centerX - halfSq
     local iconY = max(14, floor(18 * fs + 0.5))
+    local iconCenterY = iconY + halfSq
     local labelGap = max(2, floor(2 * fs + 0.5))
     local labelH = max(24, floor(32 * fs + 0.5))
     local labelBottom = iconY + sq + labelGap + labelH
     local centerY = iconY + floor((sq + labelH) * 0.375 + 0.5)
     local rightEdge = iconX + sq + floor(6 * fs + 0.5)
     local topGapY = max(4, iconY - floor(10 * fs + 0.5))
+    local lblMode = (SKIN:GetVariable('FolderLabelMode') or 'Always'):gsub('%s+', '')
     local defaultPanelX = max(18, iconX - floor(14 * fs + 0.5))
-    local defaultPanelY = labelBottom + 4
+    local defaultPanelY = (lblMode == 'Hidden') and (iconY + sq + max(6, floor(8 * fs + 0.5))) or (labelBottom + 4)
     return {
         fs = fs,
+        sq = sq,
+        iconX = iconX,
+        iconY = iconY,
+        iconCenterY = iconCenterY,
         centerX = centerX,
         centerY = centerY,
         rightEdge = rightEdge,
@@ -212,8 +219,153 @@ function Initialize()
     lastShiftY = -9999
     lastMatrix = ""
 
+    sizeAnchorCX = nil
+    sizeAnchorCY = nil
+    lastAnchoredSkinX = nil
+    lastAnchoredSkinY = nil
+    folderHoverActive = false
+    folderLeaveDeadline = 0
+
+    local initLblMode = (SKIN:GetVariable('FolderLabelMode') or 'Always'):gsub('%s+', '')
+    if initLblMode ~= 'Hover' and initLblMode ~= 'Hidden' then initLblMode = 'Always' end
+    if initLblMode == 'Always' then
+        labelAlpha = 1
+        labelTarget = 1
+        lastLabelAlpha = 255
+        initSizeBangs = initSizeBangs ..
+            '[!SetVariable FolderLabelMode "Always"]' ..
+            '[!SetVariable FolderLabelHidden 0]' ..
+            '[!SetVariable FolderLabelAlpha 255]' ..
+            '[!SetOption FolderLabel MouseActionCursorName "HAND"]' ..
+            '[!ShowMeter FolderLabel]'
+    elseif initLblMode == 'Hover' then
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        -- Keep Hidden=0 with 0 alpha in Hover mode so skin width never shifts on hover (even on right edge)
+        initSizeBangs = initSizeBangs ..
+            '[!SetVariable FolderLabelMode "Hover"]' ..
+            '[!SetVariable FolderLabelHidden 0]' ..
+            '[!SetVariable FolderLabelAlpha 0]' ..
+            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
+            '[!ShowMeter FolderLabel]'
+    else
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        initSizeBangs = initSizeBangs ..
+            '[!SetVariable FolderLabelMode "Hidden"]' ..
+            '[!SetVariable FolderLabelHidden 1]' ..
+            '[!SetVariable FolderLabelAlpha 0]' ..
+            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
+            '[!HideMeter FolderLabel]'
+    end
+    labelStartTime = 0
+    labelStartAlpha = labelAlpha
+
     local initTail = (initSizeBangs ~= '') and (initSizeBangs .. '[!UpdateMeter *][!Redraw]') or ''
     SKIN:Bang('[!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' .. initTail)
+end
+
+local function GetFolderLabelMode()
+    local m = (SKIN:GetVariable('FolderLabelMode') or 'Always'):gsub('%s+', '')
+    if m ~= 'Hover' and m ~= 'Hidden' then return 'Always' end
+    return m
+end
+
+function ApplyLabelMode(mode)
+    mode = tostring(mode or 'Always'):gsub('%s+', '')
+    if mode ~= 'Hover' and mode ~= 'Hidden' then mode = 'Always' end
+    folderHoverActive = false
+    folderLeaveDeadline = 0
+
+    local curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
+    local curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
+    local pinBang = (not isOpen and curX ~= nil and curY ~= nil) and ('[!KeepOnScreen 0][!Move ' .. curX .. ' ' .. curY .. ']') or ''
+
+    if mode == 'Always' then
+        labelAlpha = 1
+        labelTarget = 1
+        lastLabelAlpha = 255
+        SKIN:Bang(
+            '[!SetVariable FolderLabelMode "Always"]' ..
+            '[!SetVariable FolderLabelHidden 0]' ..
+            '[!SetVariable FolderLabelAlpha 255]' ..
+            '[!SetOption FolderLabel MouseActionCursorName "HAND"]' ..
+            '[!ShowMeter FolderLabel][!UpdateMeter FolderLabel]' ..
+            pinBang .. '[!Redraw]'
+        )
+    elseif mode == 'Hover' then
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        SKIN:Bang(
+            '[!SetVariable FolderLabelMode "Hover"]' ..
+            '[!SetVariable FolderLabelHidden 0]' ..
+            '[!SetVariable FolderLabelAlpha 0]' ..
+            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
+            '[!ShowMeter FolderLabel][!UpdateMeter FolderLabel]' ..
+            pinBang .. '[!Redraw]'
+        )
+    else
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        SKIN:Bang(
+            '[!SetVariable FolderLabelMode "Hidden"]' ..
+            '[!SetVariable FolderLabelHidden 1]' ..
+            '[!SetVariable FolderLabelAlpha 0]' ..
+            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
+            '[!HideMeter FolderLabel][!UpdateMeter FolderLabel]' ..
+            pinBang .. '[!Redraw]'
+        )
+    end
+end
+
+function FolderMouseOver()
+    if isOpen or animState ~= "idle" then return end
+    if GetFolderLabelMode() ~= 'Hover' then return end
+    folderHoverActive = true
+    folderLeaveDeadline = 0
+    if labelTarget == 1 and labelAlpha == 1 then return end
+    labelTarget = 1
+    labelStartAlpha = labelAlpha or 0
+    labelStartTime = clock()
+    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
+end
+
+function FolderMouseLeave()
+    if GetFolderLabelMode() ~= 'Hover' then
+        folderHoverActive = false
+        folderLeaveDeadline = 0
+        return
+    end
+    if isOpen then
+        folderHoverActive = false
+        folderLeaveDeadline = 0
+        return
+    end
+    -- Short debounce bridges MouseLeave->MouseOver when moving between FolderIcon and 2x2 FolderPreview meters
+    folderLeaveDeadline = clock() + 0.05
+    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
+end
+
+function SkinMouseLeave()
+    folderHoverActive = false
+    folderLeaveDeadline = 0
+    if GetFolderLabelMode() ~= 'Hover' then return end
+    if isOpen then
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        SKIN:Bang('[!SetVariable FolderLabelAlpha 0][!UpdateMeter FolderLabel][!Redraw]')
+        return
+    end
+    if labelTarget == 0 and labelAlpha == 0 then return end
+    labelTarget = 0
+    labelStartAlpha = labelAlpha or 0
+    labelStartTime = clock()
+    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
 end
 
 function TogglePanel()
@@ -706,7 +858,12 @@ function SelectApp(idx)
     local selBadgeBang = ''
     if cachedAppMissing and cachedAppMissing[idx] then
         local bName = 'AppMissingBadge_' .. idx
-        selBadgeBang = '[!SetOption ' .. bName .. ' Y "(#*PanelY*# + ' .. (expIconY - cachedBadgeOffY) .. ')"][!UpdateMeter ' .. bName .. ']'
+        local selBadgeX = expIconX + max(0, cachedBadgeOffX + (expIconSize - cachedIconSize))
+        local selBadgeY = expIconY - cachedBadgeOffY
+        selBadgeBang =
+            '[!SetOption ' .. bName .. ' X "(#*PanelX*# + ' .. selBadgeX .. ')"]' ..
+            '[!SetOption ' .. bName .. ' Y "(#*PanelY*# + ' .. selBadgeY .. ')"]' ..
+            '[!UpdateMeter ' .. bName .. ']'
     end
 
     bangs[#bangs + 1] =
@@ -915,59 +1072,109 @@ function Update()
         return
     end
 
-    -- Smooth Windows Start-style hover fade when panel is idle
-    if hoverAlpha ~= hoverTarget then
-        local elapsed = clock() - hoverStartTime
-        local nextAlpha = hoverTarget
-        if hoverTarget > hoverStartAlpha then
-            local t = min(1, elapsed / HOVER_IN_DURATION)
-            local inv = 1 - t
-            nextAlpha = hoverStartAlpha + (1 - hoverStartAlpha) * (1 - inv * inv)
-        else
-            local t = min(1, elapsed / HOVER_OUT_DURATION)
-            nextAlpha = hoverStartAlpha * (1 - t)
-        end
-
-        hoverAlpha = floor(nextAlpha * 1000 + 0.5) / 1000
-        if abs(hoverAlpha - hoverTarget) < 0.01 then
-            hoverAlpha = hoverTarget
-        end
-
-        local style = GetHoverStyle()
-        local meterName = GetActiveHoverMeter(style)
-        activeHoverMeter = meterName
-
-        local bangs = {}
-        local needHoverRedraw = false
-        if hoverAlpha ~= lastHoverAlpha then
-            lastHoverAlpha = hoverAlpha
-            bangs[#bangs + 1] = '[!SetVariable HoverAlpha ' .. hoverAlpha .. ']'
-            if style == 'IconLift' and liftedIdx >= 0 and liftedIdx ~= selectedIdx then
-                local liftPx = floor(4 * (cachedPopupScale or 1.0) * hoverAlpha + 0.5)
-                if liftPx ~= lastLiftPx then
-                    lastLiftPx = liftPx
-                    bangs[#bangs + 1] = BuildIconLiftBang(liftedIdx, liftPx)
-                end
+    -- Debounced leave check for desktop folder hover label
+    if folderLeaveDeadline and folderLeaveDeadline > 0 then
+        if isOpen or GetFolderLabelMode() ~= 'Hover' then
+            folderLeaveDeadline = 0
+            folderHoverActive = false
+        elseif clock() >= folderLeaveDeadline then
+            folderLeaveDeadline = 0
+            folderHoverActive = false
+            if labelTarget ~= 0 or labelAlpha ~= 0 then
+                labelTarget = 0
+                labelStartAlpha = labelAlpha or 0
+                labelStartTime = clock()
             end
-            needHoverRedraw = true
         end
+    end
 
-        if hoverAlpha == hoverTarget then
-            if hoverTarget == 0 then
+    -- Smooth hover fades when panel is idle (shortcut hover + desktop folder hover label)
+    local hoverBusy = (hoverAlpha ~= hoverTarget)
+    local labelBusy = (not isOpen and labelAlpha ~= labelTarget and GetFolderLabelMode() == 'Hover')
+    local leavePending = (not isOpen and folderLeaveDeadline ~= nil and folderLeaveDeadline > 0)
+
+    if hoverBusy or labelBusy or leavePending then
+        local bangs = {}
+        local needRedraw = false
+
+        if hoverBusy then
+            local elapsed = clock() - hoverStartTime
+            local nextAlpha = hoverTarget
+            if hoverTarget > hoverStartAlpha then
+                local t = min(1, elapsed / HOVER_IN_DURATION)
+                local inv = 1 - t
+                nextAlpha = hoverStartAlpha + (1 - hoverStartAlpha) * (1 - inv * inv)
+            else
+                local t = min(1, elapsed / HOVER_OUT_DURATION)
+                nextAlpha = hoverStartAlpha * (1 - t)
+            end
+
+            hoverAlpha = floor(nextAlpha * 1000 + 0.5) / 1000
+            if abs(hoverAlpha - hoverTarget) < 0.01 then
+                hoverAlpha = hoverTarget
+            end
+
+            local style = GetHoverStyle()
+            local meterName = GetActiveHoverMeter(style)
+            activeHoverMeter = meterName
+
+            if hoverAlpha ~= lastHoverAlpha then
+                lastHoverAlpha = hoverAlpha
+                bangs[#bangs + 1] = '[!SetVariable HoverAlpha ' .. hoverAlpha .. ']'
+                if style == 'IconLift' and liftedIdx >= 0 and liftedIdx ~= selectedIdx then
+                    local liftPx = floor(4 * (cachedPopupScale or 1.0) * hoverAlpha + 0.5)
+                    if liftPx ~= lastLiftPx then
+                        lastLiftPx = liftPx
+                        bangs[#bangs + 1] = BuildIconLiftBang(liftedIdx, liftPx)
+                    end
+                end
+                bangs[#bangs + 1] = '[!UpdateMeter ' .. meterName .. ']'
+                needRedraw = true
+            end
+
+            if hoverAlpha == hoverTarget and hoverTarget == 0 then
                 if liftedIdx >= 0 and liftedIdx ~= selectedIdx then
                     bangs[#bangs + 1] = BuildIconLiftBang(liftedIdx, 0)
                 end
                 liftedIdx = -1
                 lastLiftPx = 0
                 hoveredIdx = -1
-                bangs[#bangs + 1] = '[!HideMeterGroup HoverMeters]'
-                needHoverRedraw = true
+                bangs[#bangs + 1] = '[!HideMeterGroup HoverMeters][!UpdateMeter ' .. meterName .. ']'
+                needRedraw = true
             end
+        end
+
+        if labelBusy then
+            local lElapsed = clock() - labelStartTime
+            local lNext = labelTarget
+            if labelTarget > labelStartAlpha then
+                local t = min(1, lElapsed / HOVER_IN_DURATION)
+                local inv = 1 - t
+                lNext = labelStartAlpha + (1 - labelStartAlpha) * (1 - inv * inv)
+            else
+                local t = min(1, lElapsed / HOVER_OUT_DURATION)
+                lNext = labelStartAlpha * (1 - t)
+            end
+
+            labelAlpha = floor(lNext * 1000 + 0.5) / 1000
+            if abs(labelAlpha - labelTarget) < 0.01 then
+                labelAlpha = labelTarget
+            end
+
+            local a255 = floor(255 * labelAlpha + 0.5)
+            if a255 ~= lastLabelAlpha then
+                lastLabelAlpha = a255
+                bangs[#bangs + 1] = '[!SetVariable FolderLabelAlpha ' .. a255 .. '][!UpdateMeter FolderLabel]'
+                needRedraw = true
+            end
+        end
+
+        if hoverAlpha == hoverTarget and (isOpen or labelAlpha == labelTarget or GetFolderLabelMode() ~= 'Hover') and (not folderLeaveDeadline or folderLeaveDeadline <= 0) then
             bangs[#bangs + 1] = '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]'
         end
 
-        if needHoverRedraw then
-            bangs[#bangs + 1] = '[!UpdateMeter ' .. meterName .. '][!Redraw]'
+        if needRedraw then
+            bangs[#bangs + 1] = '[!Redraw]'
         end
 
         if #bangs > 0 then
@@ -1246,6 +1453,89 @@ local function GetAnimationOverhang(style, panelW, panelH)
     return overL, overR, overT, overB
 end
 
+function SetFolderSizeScale(newScale)
+    local nextFs = tonumber(newScale)
+    if not nextFs then return end
+    if nextFs < 0.5 then nextFs = 0.5 elseif nextFs > 2.0 then nextFs = 2.0 end
+    nextFs = floor(nextFs * 100 + 0.5) / 100
+
+    local oldFs = tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
+    if oldFs < 0.5 then oldFs = 0.5 elseif oldFs > 2.0 then oldFs = 2.0 end
+
+    if isOpen or pendingRestore then
+        ClosePanelInstant()
+    end
+
+    -- Clear hover label fade when resizing from Settings so Hover mode stays clean
+    folderHoverActive = false
+    folderLeaveDeadline = 0
+    local lblBang = ''
+    if GetFolderLabelMode() == 'Hover' then
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        lblBang = '[!SetVariable FolderLabelAlpha 0]'
+    elseif GetFolderLabelMode() == 'Hidden' then
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        lblBang = '[!SetVariable FolderLabelHidden 1][!SetVariable FolderLabelAlpha 0][!HideMeter FolderLabel]'
+    end
+
+    local curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
+    local curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
+    local moveBang = ''
+
+    if curX ~= nil and curY ~= nil then
+        local oldFm = GetFolderMetrics(oldFs)
+        local newFm = GetFolderMetrics(nextFs)
+        local monitors = EnumerateRainmeterMonitors()
+        local activeMon = ResolveMonitorForFolder(curX, curY, monitors, oldFm)
+        local effScaleX = (activeMon and activeMon.effScaleX) or 1.0
+        local effScaleY = (activeMon and activeMon.effScaleY) or 1.0
+
+        -- Reuse the exact anchor center across continuous slider ticks to eliminate cumulative rounding drift
+        if sizeAnchorCX == nil or lastAnchoredSkinX == nil or abs(curX - lastAnchoredSkinX) > 2 or abs(curY - lastAnchoredSkinY) > 2 then
+            sizeAnchorCX = curX + (oldFm.centerX * effScaleX)
+            sizeAnchorCY = curY + (oldFm.iconCenterY * effScaleY)
+        end
+
+        local targetX = floor(sizeAnchorCX - (newFm.centerX * effScaleX) + 0.5)
+        local targetY = floor(sizeAnchorCY - (newFm.iconCenterY * effScaleY) + 0.5)
+
+        -- Keep the visible squircle itself inside the active monitor work area (never clipping off right/bottom edge)
+        if activeMon then
+            local iconLeft_s = newFm.iconX * effScaleX
+            local iconRight_s = (newFm.iconX + newFm.sq) * effScaleX
+            local iconTop_s = newFm.iconY * effScaleY
+            local iconBottom_s = (newFm.iconY + newFm.sq) * effScaleY
+            local minX = floor(activeMon.wx + 4 - iconLeft_s + 0.5)
+            local maxX = floor(activeMon.wx + activeMon.ww - 4 - iconRight_s)
+            local minY = floor(activeMon.wy + 4 - iconTop_s + 0.5)
+            local maxY = floor(activeMon.wy + activeMon.wh - 4 - iconBottom_s)
+            if maxX >= minX then
+                if targetX < minX then targetX = minX elseif targetX > maxX then targetX = maxX end
+            end
+            if maxY >= minY then
+                if targetY < minY then targetY = minY elseif targetY > maxY then targetY = maxY end
+            end
+        end
+
+        lastAnchoredSkinX = targetX
+        lastAnchoredSkinY = targetY
+        moveBang = '[!KeepOnScreen 0][!Move ' .. targetX .. ' ' .. targetY .. ']'
+    end
+
+    SKIN:Bang(
+        '[!KeepOnScreen 0]' ..
+        '[!SetVariable FolderSizeScale ' .. nextFs .. ']' ..
+        lblBang ..
+        '[!UpdateMeter *]' ..
+        moveBang ..
+        '[!Redraw]'
+    )
+end
+
 function OpenPanel()
     if isOpen and animState ~= "closing" then return end
     if selectedIdx >= 0 then
@@ -1457,7 +1747,18 @@ function OpenPanel()
     cachedPanelX = panelX
     cachedPanelY = panelY
 
+    local labelOpenBang = ''
+    if GetFolderLabelMode() == 'Hover' then
+        folderHoverActive = false
+        folderLeaveDeadline = 0
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        labelOpenBang = '[!SetVariable FolderLabelAlpha 0][!UpdateMeter FolderLabel]'
+    end
+
     local setupBang =
+        labelOpenBang ..
         '[!SetVariable IsOpen 1]' ..
         '[!KeepOnScreen 0][!Draggable 0]' ..
         '[!SetVariable PanelHeight ' .. cachedPanelH .. ']' ..
@@ -1558,10 +1859,21 @@ function FinishClose(immediate)
     isPaginated = false
     cachedPanelH = basePanelH
 
+    local labelCloseBang = ''
+    if GetFolderLabelMode() == 'Hover' then
+        folderHoverActive = false
+        folderLeaveDeadline = 0
+        labelAlpha = 0
+        labelTarget = 0
+        lastLabelAlpha = 0
+        labelCloseBang = '[!SetVariable FolderLabelAlpha 0]'
+    end
+
     local restoreGridBang = wasPaginated and BuildPageLayoutBang(false) or ''
     local resetBang =
         restoreDim ..
         restoreGridBang ..
+        labelCloseBang ..
         '[!HideMeterGroup PanelContent][!HideMeterGroup PanelHitboxes][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters][!HideMeterGroup PagerMeters]' ..
         '[!SetVariable IsOpen 0][!SetVariable HoverAlpha 0]' ..
         '[!SetVariable PanelHeight ' .. basePanelH .. ']' ..
@@ -1598,12 +1910,32 @@ function ClosePanelInstant()
     if isOpen then
         FinishClose(true)
     else
+        local restoreX, restoreY = nil, nil
+        if (pendingRestore or didMove) and savedOrigX ~= nil and savedOrigY ~= nil then
+            restoreX, restoreY = savedOrigX, savedOrigY
+        else
+            restoreX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
+            restoreY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
+        end
         pendingRestore = false
         didMove = false
         hoveredIdx = -1
         hoverAlpha = 0
         hoverTarget = 0
         lastHoverAlpha = 0
-        SKIN:Bang('[!Draggable 1][!KeepOnScreen 0]')
+        folderHoverActive = false
+        folderLeaveDeadline = 0
+        local lblReset = ''
+        if GetFolderLabelMode() == 'Hover' then
+            labelAlpha = 0
+            labelTarget = 0
+            lastLabelAlpha = 0
+            lblReset = '[!SetVariable FolderLabelAlpha 0][!UpdateMeter FolderLabel]'
+        end
+        if restoreX ~= nil and restoreY ~= nil then
+            SKIN:Bang(lblReset .. '[!KeepOnScreen 0][!Move ' .. restoreX .. ' ' .. restoreY .. '][!Draggable 1][!Redraw]')
+        else
+            SKIN:Bang(lblReset .. '[!Draggable 1][!KeepOnScreen 0]')
+        end
     end
 end

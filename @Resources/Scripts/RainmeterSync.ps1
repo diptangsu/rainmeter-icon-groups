@@ -325,6 +325,9 @@ function Load-Data {
     if (!$data.PSObject.Properties['folderStyle'] -or [string]::IsNullOrWhiteSpace($data.folderStyle)) {
         $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue "Squircle" -Force
     }
+    if (!$data.PSObject.Properties['folderLabelMode'] -or [string]::IsNullOrWhiteSpace($data.folderLabelMode)) {
+        $data | Add-Member -NotePropertyName "folderLabelMode" -NotePropertyValue "Always" -Force
+    }
     if (!$data.PSObject.Properties['hoverStyle'] -or [string]::IsNullOrWhiteSpace($data.hoverStyle)) {
         $data | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue "Default" -Force
     }
@@ -418,6 +421,11 @@ function Write-Launcher($Data) {
     $folderStyleMode = if ($Data.PSObject.Properties['folderStyle'] -and $Data.folderStyle) { [string]$Data.folderStyle } else { "Squircle" }
     if ($folderStyleMode -notin @("Squircle", "StackedDeck")) { $folderStyleMode = "Squircle" }
     $showStackDeck = if ($folderStyleMode -eq "StackedDeck") { 1 } else { 0 }
+
+    $folderLabelMode = if ($Data.PSObject.Properties['folderLabelMode'] -and $Data.folderLabelMode) { [string]$Data.folderLabelMode } else { "Always" }
+    if ($folderLabelMode -notin @("Always", "Hover", "Hidden")) { $folderLabelMode = "Always" }
+    $folderLabelHidden = if ($folderLabelMode -eq "Hidden") { 1 } else { 0 }
+    $folderLabelAlpha = if ($folderLabelMode -eq "Always") { 255 } else { 0 }
     $hoverStyleMode = if ($Data.PSObject.Properties['hoverStyle'] -and $Data.hoverStyle) { [string]$Data.hoverStyle } else { "Default" }
     if ($hoverStyleMode -notin @("Default", "TintedSheen", "RadialSpotlight", "IconLift", "CornerBrackets")) { $hoverStyleMode = "Default" }
     $selectionStyleMode = if ($Data.PSObject.Properties['selectionStyle'] -and $Data.selectionStyle) { [string]$Data.selectionStyle } else { "Default" }
@@ -538,6 +546,9 @@ function Write-Launcher($Data) {
         $folderLines.Add("AnimStyle=$animMode")
         $folderLines.Add("FolderStyle=$folderStyleMode")
         $folderLines.Add("ShowStackDeck=$showStackDeck")
+        $folderLines.Add("FolderLabelMode=$folderLabelMode")
+        $folderLines.Add("FolderLabelHidden=$folderLabelHidden")
+        $folderLines.Add("FolderLabelAlpha=$folderLabelAlpha")
         $folderLines.Add("HoverStyle=$hoverStyleMode")
         $folderLines.Add("SelectionStyle=$selectionStyleMode")
         $folderLines.Add("FolderAlphaScale=$folderAlphaScale")
@@ -615,6 +626,8 @@ function Write-Launcher($Data) {
             $folderLines.Add("PreserveAspectRatio=1")
             $folderLines.Add("DynamicVariables=1")
             $folderLines.Add("MouseActionCursorName=HAND")
+            $folderLines.Add('MouseOverAction=[!CommandMeasure MeasureToggle "FolderMouseOver()"]')
+            $folderLines.Add('MouseLeaveAction=[!CommandMeasure MeasureToggle "FolderMouseLeave()"]')
             $folderLines.Add('LeftMouseUpAction=[!CommandMeasure MeasureToggle "TogglePanel()"]')
             $folderLines.Add("")
         } else {
@@ -639,6 +652,8 @@ function Write-Launcher($Data) {
                 $folderLines.Add("PreserveAspectRatio=1")
                 $folderLines.Add("DynamicVariables=1")
                 $folderLines.Add("MouseActionCursorName=HAND")
+                $folderLines.Add('MouseOverAction=[!CommandMeasure MeasureToggle "FolderMouseOver()"]')
+                $folderLines.Add('MouseLeaveAction=[!CommandMeasure MeasureToggle "FolderMouseLeave()"]')
                 $folderLines.Add('LeftMouseUpAction=[!CommandMeasure MeasureToggle "TogglePanel()"]')
                 $folderLines.Add("")
             }
@@ -895,7 +910,7 @@ function Refresh-Skin {
     foreach ($folderName in $targets) {
         if (!$createdSet.Contains($folderName)) {
             $cfg = "$skinName\Folders\$folderName"
-            $preBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+            $preBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
         }
     }
     if ($preBangs.Count -gt 0) {
@@ -930,7 +945,7 @@ function Refresh-Skin {
     }
     if ($targets.Length -eq 0) { return }
     if (!$hasNewFolders) {
-        Start-Sleep -Milliseconds 60
+        Start-Sleep -Milliseconds 120
     }
 
     # 3. Activate and position/refresh target skins from updated Folder.ini
@@ -954,7 +969,7 @@ function Refresh-Skin {
                 $postBangs.Add($moveBang)
                 $createdPostBangs.Add($moveBang)
             } else {
-                $postBangs.Add("[!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                $postBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
             }
         }
     }

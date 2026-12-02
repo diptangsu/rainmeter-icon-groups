@@ -89,6 +89,51 @@ function Save-IconAsPng([string]$SourcePath, [string]$DestinationPath) {
     }
 }
 
+function Save-ScaledBitmapPng([Drawing.Bitmap]$SourceBmp, [string]$DestinationPath, [int]$MaxSide = 128) {
+    if ($null -eq $SourceBmp) { return }
+    if ($SourceBmp.Width -le $MaxSide -and $SourceBmp.Height -le $MaxSide) {
+        $SourceBmp.Save($DestinationPath, [Drawing.Imaging.ImageFormat]::Png)
+        return
+    }
+    $targetW = $MaxSide
+    $targetH = $MaxSide
+    if ($SourceBmp.Width -ne $SourceBmp.Height) {
+        $scale = [Math]::Min(($MaxSide / [double]$SourceBmp.Width), ($MaxSide / [double]$SourceBmp.Height))
+        $targetW = [Math]::Max(1, [int][Math]::Round($SourceBmp.Width * $scale))
+        $targetH = [Math]::Max(1, [int][Math]::Round($SourceBmp.Height * $scale))
+    }
+    $scaled = New-Object Drawing.Bitmap($targetW, $targetH, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [Drawing.Graphics]::FromImage($scaled)
+    try {
+        $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $g.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $g.Clear([Drawing.Color]::Transparent)
+        $g.DrawImage($SourceBmp, 0, 0, $targetW, $targetH)
+        $scaled.Save($DestinationPath, [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $g.Dispose()
+        $scaled.Dispose()
+    }
+}
+
+function Test-IsJumboTopLeftPadded([Drawing.Bitmap]$Bmp) {
+    if ($null -eq $Bmp -or $Bmp.Width -lt 128 -or $Bmp.Height -lt 128) { return $false }
+    $cutX = [int][Math]::Floor($Bmp.Width * 0.30)
+    $cutY = [int][Math]::Floor($Bmp.Height * 0.30)
+    $stepX = [Math]::Max(8, [int][Math]::Floor($Bmp.Width / 16))
+    $stepY = [Math]::Max(8, [int][Math]::Floor($Bmp.Height / 16))
+    for ($y = 4; $y -lt $Bmp.Height; $y += $stepY) {
+        for ($x = 4; $x -lt $Bmp.Width; $x += $stepX) {
+            if ($x -lt $cutX -and $y -lt $cutY) { continue }
+            if ($Bmp.GetPixel($x, $y).A -gt 10) {
+                return $false
+            }
+        }
+    }
+    return $true
+}
+
 function New-MissingBadgeBitmap([Drawing.Bitmap]$SourceBmp) {
     $size = 48
     $out = New-Object Drawing.Bitmap($size, $size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -296,13 +341,74 @@ function Extract-Icon([string]$Path, [string]$Destination, $ShellCom = $null) {
         }
 
         $isCandidateDir = Test-Path -LiteralPath $candidate -PathType Container
+        $candExt = if ($isCandidateDir) { "" } else { [IO.Path]::GetExtension($candidate).ToLowerInvariant() }
+        $isIconContainer = (!$isCandidateDir -and ($iconIndex -ne 0 -or $candExt -in @(".exe", ".dll", ".ico", ".cpl", ".icl")))
 
-        # 1. For files (exe/dll/ico or explicit IconLocation/IconFile), try ExtractIconEx first
+        # 1. For .exe/.dll/.ico or explicit IconIndex, pull native high-res icon via PrivateExtractIcons (256 -> 64 -> 48)
+        if ($isIconContainer -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            foreach ($reqPx in @(256, 64, 48)) {
+                $hSized = [IconExtractor]::ExtractSizedIconHandle($candidate, $iconIndex, $reqPx)
+                if ($hSized -eq [IntPtr]::Zero -and $iconIndex -ne 0) {
+                    $hSized = [IconExtractor]::ExtractSizedIconHandle($candidate, 0, $reqPx)
+                }
+                if ($hSized -ne [IntPtr]::Zero) {
+                    try {
+                        $ico = [Drawing.Icon]::FromHandle($hSized)
+                        try {
+                            $bmp = $ico.ToBitmap()
+                            try {
+                                if (!(Test-IsJumboTopLeftPadded $bmp)) {
+                                    Save-ScaledBitmapPng $bmp $Destination 128
+                                    return
+                                }
+                            } finally {
+                                $bmp.Dispose()
+                            }
+                        } finally {
+                            $ico.Dispose()
+                        }
+                    } finally {
+                        [void][IconExtractor]::DestroyIcon($hSized)
+                    }
+                }
+            }
+        }
+
+        # 2. Pull high-resolution Windows Shell icon via SHGetImageList (SHIL_JUMBO 256px -> SHIL_EXTRALARGE 48px)
+        foreach ($shilId in @(4, 2)) {
+            $hShil = [IconExtractor]::GetShellImageListIconHandle($candidate, $isCandidateDir, $shilId)
+            if ($hShil -ne [IntPtr]::Zero) {
+                try {
+                    $ico = [Drawing.Icon]::FromHandle($hShil)
+                    try {
+                        $bmp = $ico.ToBitmap()
+                        try {
+                            if ($shilId -eq 4 -and (Test-IsJumboTopLeftPadded $bmp)) {
+                                continue
+                            }
+                            Save-ScaledBitmapPng $bmp $Destination 128
+                            return
+                        } finally {
+                            $bmp.Dispose()
+                        }
+                    } finally {
+                        $ico.Dispose()
+                    }
+                } finally {
+                    [void][IconExtractor]::DestroyIcon($hShil)
+                }
+            }
+        }
+
+        # 3. Fallback: ExtractIconEx (32x32) for files
         if (!$isCandidateDir) {
             $large = New-Object IntPtr[] 1
             $small = New-Object IntPtr[] 1
             try {
                 $extracted = [IconExtractor]::ExtractIconEx($candidate, $iconIndex, $large, $small, 1)
+                if (($extracted -eq 0 -or $large[0] -eq [IntPtr]::Zero) -and $iconIndex -ne 0) {
+                    $extracted = [IconExtractor]::ExtractIconEx($candidate, 0, $large, $small, 1)
+                }
                 if ($extracted -gt 0 -and $large[0] -ne [IntPtr]::Zero) {
                     $ico = [Drawing.Icon]::FromHandle($large[0])
                     try {
@@ -323,7 +429,7 @@ function Extract-Icon([string]$Path, [string]$Destination, $ShellCom = $null) {
             }
         }
 
-        # 2. Use Windows Shell (SHGetFileInfo) - handles folders, custom desktop.ini folders, special folders, and all file types
+        # 4. Fallback: SHGetFileInfo (32x32)
         $hShellIcon = [IconExtractor]::GetShellIconHandle($candidate, $isCandidateDir)
         if ($hShellIcon -ne [IntPtr]::Zero) {
             try {
