@@ -121,7 +121,7 @@ local function GetFolderMetrics(fsOverride)
     local iconX = centerX - halfSq
     local iconY = max(14, floor(18 * fs + 0.5))
     local iconCenterY = iconY + halfSq
-    local labelGap = max(2, floor(2 * fs + 0.5))
+    local labelGap = max(5, floor(6 * fs + 0.5))
     local labelH = max(24, floor(32 * fs + 0.5))
     local labelBottom = iconY + sq + labelGap + labelH
     local centerY = iconY + floor((sq + labelH) * 0.375 + 0.5)
@@ -227,7 +227,7 @@ function Initialize()
     end
     cachedBottomPad = tonumber(SKIN:GetVariable('BottomPad')) or floor((cachedIsCompact and 12 or 16) * cachedPopupScale + 0.5)
     cachedIconSize = tonumber(SKIN:GetVariable('IconSize')) or max(18, floor((cachedIsCompact and 34 or 40) * cachedPopupScale + 0.5))
-    cachedLabelOffset = tonumber(SKIN:GetVariable('LabelOffset')) or floor((cachedIsCompact and 38 or 45) * cachedPopupScale + 0.5)
+    cachedLabelOffset = tonumber(SKIN:GetVariable('LabelOffset')) or floor((cachedIsCompact and 40 or 47) * cachedPopupScale + 0.5)
     cachedAppCount = tonumber(SKIN:GetVariable('AppCount'))
     if not cachedAppCount then
         local c = 0
@@ -609,6 +609,7 @@ function RestoreIcon(idx)
         '[!SetOption ' .. iconName .. ' H "' .. cachedIconSize .. '"]' ..
         '[!SetOption ' .. labelName .. ' Y "(#*PanelY*# + ' .. relLabelY .. ')"]' ..
         '[!SetOption ' .. labelName .. ' FontWeight "400"]' ..
+        '[!SetOption ' .. labelName .. ' FontColor "' .. ((cachedAppMissing and cachedAppMissing[idx]) and '255,152,152,#*AnimAlpha*#' or '240,244,252,#*AnimAlpha*#') .. '"]' ..
         badgeBang ..
         '[!UpdateMeter ' .. iconName .. '][!UpdateMeter ' .. labelName .. ']'
     )
@@ -730,11 +731,11 @@ local function BuildRestoreFocusDimBang()
         local lName = 'AppLabel_' .. k
         local isMiss = (cachedAppMissing and cachedAppMissing[k])
         local imgA = isMiss and '(Round(110 * #*AnimAlpha*# / 255))' or '#*AnimAlpha*#'
-        local lblCol = isMiss and '255,152,152,#*AnimAlpha*#' or '255,255,255,#*AnimAlpha*#'
+        local lblCol = isMiss and '255,152,152,#*AnimAlpha*#' or '240,244,252,#*AnimAlpha*#'
         parts[#parts + 1] =
             '[!SetOption ' .. iName .. ' ImageAlpha "' .. imgA .. '"]' ..
             '[!SetOption ' .. lName .. ' FontColor "' .. lblCol .. '"]' ..
-            '[!SetOption ' .. lName .. ' FontEffectColor "0,0,0,(Round(220 * #*AnimAlpha*# / 255))"]' ..
+            '[!SetOption ' .. lName .. ' FontEffectColor "0,0,0,(Round(115 * #*AnimAlpha*# / 255))"]' ..
             '[!UpdateMeter ' .. iName .. '][!UpdateMeter ' .. lName .. ']'
     end
     return concat(parts)
@@ -894,14 +895,14 @@ function SelectApp(idx)
                 bangs[#bangs + 1] =
                     '[!SetOption ' .. iN .. ' ImageAlpha "' .. selImgA .. '"]' ..
                     '[!SetOption ' .. lN .. ' FontColor "' .. selLblCol .. '"]' ..
-                    '[!SetOption ' .. lN .. ' FontEffectColor "0,0,0,220"]'
+                    '[!SetOption ' .. lN .. ' FontEffectColor "0,0,0,130"]'
             else
                 local dimImgA = isMiss and '65' or '105'
-                local dimLblCol = isMiss and '255,135,135,115' or '255,255,255,115'
+                local dimLblCol = isMiss and '255,135,135,115' or '240,244,252,115'
                 bangs[#bangs + 1] =
                     '[!SetOption ' .. iN .. ' ImageAlpha "' .. dimImgA .. '"]' ..
                     '[!SetOption ' .. lN .. ' FontColor "' .. dimLblCol .. '"]' ..
-                    '[!SetOption ' .. lN .. ' FontEffectColor "0,0,0,105"]' ..
+                    '[!SetOption ' .. lN .. ' FontEffectColor "0,0,0,65"]' ..
                     '[!UpdateMeter ' .. iN .. '][!UpdateMeter ' .. lN .. ']'
             end
         end
@@ -928,6 +929,7 @@ function SelectApp(idx)
         '[!SetOption ' .. iconName .. ' H "' .. expIconSize .. '"]' ..
         '[!SetOption ' .. labelName .. ' Y "(#*PanelY*# + ' .. expLabelY .. ')"]' ..
         '[!SetOption ' .. labelName .. ' FontWeight "600"]' ..
+        '[!SetOption ' .. labelName .. ' FontColor "' .. ((cachedAppMissing and cachedAppMissing[idx]) and '255,168,168,255' or '255,255,255,255') .. '"]' ..
         selBadgeBang ..
         '[!SetVariable SelX ' .. relBoxX .. ']' ..
         '[!SetVariable SelY ' .. relBoxY .. ']' ..

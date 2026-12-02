@@ -459,10 +459,10 @@ function Write-Launcher($Data) {
     $isCompact = ($density -eq "Compact")
     if ($isCompact) {
         $baseCellW = 84; $baseCellH = 82; $basePadX = 12; $basePadY = 42
-        $baseIconSize = 34; $baseLabelOffset = 38; $baseLabelH = 36; $baseBottomPad = 12
+        $baseIconSize = 34; $baseLabelOffset = 40; $baseLabelH = 36; $baseBottomPad = 12
     } else {
         $baseCellW = 104; $baseCellH = 98; $basePadX = 16; $basePadY = 48
-        $baseIconSize = 40; $baseLabelOffset = 45; $baseLabelH = 44; $baseBottomPad = 16
+        $baseIconSize = 40; $baseLabelOffset = 47; $baseLabelH = 44; $baseBottomPad = 16
     }
     $cellW         = [int][Math]::Round($baseCellW * $popupSizeNum)
     $cellH         = [int][Math]::Round($baseCellH * $popupSizeNum)
@@ -671,7 +671,7 @@ function Write-Launcher($Data) {
             $folderLines.Add("W=$($panelW - (2 * $emptyX))")
             $folderLines.Add("H=$emptyH")
             $folderLines.Add("Text=No shortcuts yet.")
-            $folderLines.Add("FontFace=Segoe UI")
+            $folderLines.Add("FontFace=Segoe UI Variable Text")
             $folderLines.Add("FontSize=$emptyFontSize")
             $folderLines.Add("FontColor=175,185,205,#AnimAlpha#")
             $folderLines.Add("AntiAlias=1")
@@ -763,17 +763,17 @@ function Write-Launcher($Data) {
             $folderLines.Add("W=$($cellW - $labelPadW)")
             $folderLines.Add("H=$labelH")
             $folderLines.Add("Text=$appName")
-            $folderLines.Add("FontFace=Segoe UI")
+            $folderLines.Add("FontFace=Segoe UI Variable Text")
             $folderLines.Add("FontSize=$appFontSize")
             $folderLines.Add("FontWeight=400")
             if ($isAppMissing) {
                 $folderLines.Add("FontColor=255,152,152,#AnimAlpha#")
             } else {
-                $folderLines.Add("FontColor=255,255,255,#AnimAlpha#")
+                $folderLines.Add("FontColor=240,244,252,#AnimAlpha#")
             }
             $folderLines.Add("StringAlign=Center")
-            $folderLines.Add("StringEffect=Border")
-            $folderLines.Add("FontEffectColor=0,0,0,(Round(220 * #AnimAlpha# / 255))")
+            $folderLines.Add("StringEffect=Shadow")
+            $folderLines.Add("FontEffectColor=0,0,0,(Round(115 * #AnimAlpha# / 255))")
             $folderLines.Add("ClipString=2")
             $folderLines.Add("AntiAlias=1")
             $folderLines.Add("DynamicVariables=1")
