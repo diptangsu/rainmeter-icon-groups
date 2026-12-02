@@ -2,26 +2,44 @@
 
 A desktop icon groups launcher for Rainmeter featuring translucent liquid-glass squircles, animated popup grids, per-folder accent tinting, and a WinForms Settings UI.
 
+| Before | After |
+| :---: | :---: |
+| ![Desktop Before](Docs/desktop-before.png) | ![Desktop After](Docs/desktop-after.png) |
+
 ## Why I wanted to make it
 
 A friend of mine called my desktop ugly and cluttered and I agreed.
 
 ## Features
 
-- **Per-Folder Glass Tint & Glow**: Assign an optional accent color per folder (8 presets or custom picker) to tint the desktop squircle, rim highlights, and expanded popup outer glow.
-- **Folder & Shortcut Icons**: Automatic 2x2 miniature previews on desktop folders, plus custom folder and shortcut icon overrides with one-click restore.
-- **Configurable Grid Layout**: Switch between **3, 4, or 5 columns** and **Standard** or **Compact** spacing.
-- **9 Transition Animations**: `ExpandCollapse`, `ElasticBounce`, `SubtlePop`, `Settle`, `VerticalBounce`, `Snap`, `Slide`, `Fade`, and `None`.
-- **Live Opacity Sliders**: Independently adjust Folder, Popup, and Preview opacity in real time with persistent settings.
-- **Drag-and-Drop Settings UI**: Drop files/shortcuts from Windows Explorer, drag to reorder shortcuts inside a folder, or drag shortcuts onto sidebar folders to move them between categories.
-- **Full-Tile Interaction**: Smooth hover fades, click-to-select, and double-click-to-launch across the entire shortcut tile boundary.
-- **Multi-Monitor & Mixed-DPI Support**: Calculates screen edges, taskbars, and display seams across mixed DPI setups so edge folders expand inward without shifting position.
+### Desktop Folder Groups & Popups
+* **Expandable Glass Popups:** Click any folder group to expand its shortcuts into a frosted Liquid Glass panel with smooth open/close animations.
+* **Paginated Grid & Free Layout:**
+  * **Paginated Grid:** Fixed `3x3` (9), `4x4` (16), or `5x5` (25) frames with a frosted `< 1 / N >` pager pill and mouse-wheel page turning when shortcuts exceed the frame.
+  * **Free Layout:** `3 Cols`, `4 Cols`, or `5 Cols` displaying all shortcuts at once.
+* **Dynamic Size Scaling:** Independent **Folder Icon Size** and **Popup Size** sliders (`60%–150%`, default `100%`) with live desktop folder scaling.
+* **Multi-Monitor Edge Clamping:** Automatically detects monitor work areas and flips or clamps popups so they never clip off-screen.
+* **Quick Hide / Show:** Toggle visibility of all desktop folder groups in one click from `Launcher.ini`.
+
+### Appearance & Customization
+* **Per-Folder Styling:** Customize each folder's glass accent tint and custom folder icon, or use the automatic 2×2 shortcut preview / Stacked Glass Deck.
+* **Global Appearance Controls:** Configure Liquid Glass opacity, folder icon styles, shortcut hover feedback, single-click selection styles, and open/close animations.
+* **Full Unicode Support:** Generated `Folder.ini` skins are saved as UTF-16 LE with BOM so symbols like `®` and `™` render and launch cleanly.
+
+### Settings Manager & Shortcut Management
+* **Single-Instance Settings UI:** Built-in WinForms manager (`FolderManager.ps1`) with dark/light theme support, instant cross-folder search, and zero console flash via `RunHidden.js`.
+* **Drag-and-Drop Reordering:** Rearrange shortcuts inside a folder (or folders in **All Folders**) with live insertion indicators, drag shortcuts onto sidebar folders to move them, or drop files and Windows folders directly from Explorer.
+* **Auto-Loading New Folders:** Newly created folders automatically rescan, load onto your desktop at an open grid position, and preserve their desktop coordinates when renamed.
+* **Broken Shortcut Detection & Recovery:** Moved or uninstalled targets display a dimmed icon with a red `!` badge in both the desktop popup and Settings, with a **Broken Shortcut** dialog offering **Relocate...** and **Remove Shortcut**.
+
+| Settings Overview | Folder View | Appearance Settings |
+| :---: | :---: | :---: |
+| ![Settings UI](Docs/settings-ui.png) | ![Folder View](Docs/settings-ui-folder.png) | ![Style Settings](Docs/style-settings.png) |
 
 ## Requirements
 
 - Windows 10 / 11
 - [Rainmeter](https://www.rainmeter.net/)
-- Windows PowerShell 5.1+
 
 ## Installation
 
@@ -64,38 +82,6 @@ https://github.com/user-attachments/assets/60a4a450-50d7-4ddd-bb9f-df77362198b6
 ### Folder tint color options
 
 https://github.com/user-attachments/assets/8062b525-322e-4c9c-a8d2-fabbd581699e
-
-### Desktop
-
-Before:
-
-![Desktop before using Icon Groups](Docs/desktop-before.png)
-
-After:
-
-![Icon Groups on the desktop](Docs/desktop-after.png)
-
-### Folder browser
-
-All folders overview:
-
-![Folder browser showing the all-folders overview](Docs/settings-ui.png)
-
-Single Folder overview:
-
-![Folder browser showing shortcuts and animation settings](Docs/settings-ui-folder.png)
-
-Global settings overview:
-
-![Global settings showing animation style, grid layout and opacity sliders](Docs/style-settings.png)
-
-## Project Structure
-
-- `@Resources/Data.json` — Folders, shortcuts, layout, animation, opacity, and per-folder `accentColor`.
-- `@Resources/FolderTemplate.inc` — Shared liquid-glass squircle, outer glow, popup, and highlight meters.
-- `@Resources/Scripts/FolderPopup.lua` — Animations (`TransformationMatrix`), hover fades, and multi-monitor/DPI edge clamping.
-- `@Resources/Scripts/FolderManager.ps1` — Settings UI, icon extraction, `Folder.ini` generator, and display metrics writer.
-- `@Resources/MonitorMetrics.lua` — Auto-generated local monitor/DPI metadata (add to `.gitignore`).
 
 ## Regenerating folders from `Data.json`
 
