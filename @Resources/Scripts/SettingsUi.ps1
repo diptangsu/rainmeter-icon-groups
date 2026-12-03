@@ -516,7 +516,7 @@ function Show-FolderManager([ref]$Data) {
     # --- Per-Folder Settings Card (Always visible to prevent layout shift; disabled until a folder is selected) ---
     $folderCard = New-Object ModernCard
     $folderCard.Dock = "Top"
-    $folderCard.Height = 96
+    $folderCard.Height = 132
     $folderCard.CornerRadius = 10
 
     $renameLabel = New-Object Windows.Forms.Label
@@ -604,12 +604,45 @@ function Show-FolderManager([ref]$Data) {
     $tintHexLabel.Size = New-Object Drawing.Size(88, 20)
     $tintHexLabel.Font = $fontCaption
 
+    $folderShapeLabel = New-Object Windows.Forms.Label
+    $folderShapeLabel.Text = "Icon Shape"
+    $folderShapeLabel.Location = New-Object Drawing.Point(14, 96)
+    $folderShapeLabel.Size = New-Object Drawing.Size(64, 20)
+    $folderShapeLabel.Font = $fontCaption
+
+    $folderShapeDefs = @(
+        @{ Id = "";            Name = "Global";   W = 54; Tip = "Use Global Appearance folder icon style" },
+        @{ Id = "Squircle";    Name = "Squircle"; W = 62; Tip = "Classic frosted glass tile" },
+        @{ Id = "StackedDeck"; Name = "Deck";     W = 48; Tip = "Stacked Glass Deck" },
+        @{ Id = "Circle";      Name = "Circle";   W = 50; Tip = "Smooth circular glass badge" },
+        @{ Id = "Star";        Name = "Star";     W = 44; Tip = "Five-pointed glass star" },
+        @{ Id = "Heart";       Name = "Heart";    W = 50; Tip = "Soft rounded glass heart" },
+        @{ Id = "Hexagon";     Name = "Hex";      W = 44; Tip = "Crisp geometric hexagon" },
+        @{ Id = "Shield";      Name = "Shield";   W = 52; Tip = "Pointed crest glass shield" }
+    )
+    $folderShapeButtons = New-Object System.Collections.Generic.List[ModernButton]
+    $shapeBtnX = 80
+    foreach ($fsDef in $folderShapeDefs) {
+        $fsb = New-Object ModernButton
+        $fsb.Text = $fsDef.Name
+        $fsb.Tag = [string]$fsDef.Id
+        $fsb.Location = New-Object Drawing.Point($shapeBtnX, 92)
+        $fsb.Size = New-Object Drawing.Size($fsDef.W, 26)
+        $fsb.CornerRadius = 6
+        $fsb.Font = $fontCaption
+        $uiToolTip.SetToolTip($fsb, $fsDef.Tip)
+        [void]$folderShapeButtons.Add($fsb)
+        $shapeBtnX += $fsDef.W + 5
+    }
+
     $folderCard.Controls.AddRange(@(
         $renameLabel, $renameWrap, $renameButton, $folderCardDiv,
         $customFolderIconBtn, $restoreFolderIconBtn,
-        $tintLabel, $customTintBtn, $clearTintBtn, $tintHexLabel
+        $tintLabel, $customTintBtn, $clearTintBtn, $tintHexLabel,
+        $folderShapeLabel
     ))
     foreach ($sw in $tintPresetButtons) { $folderCard.Controls.Add($sw) }
+    foreach ($fsb in $folderShapeButtons) { $folderCard.Controls.Add($fsb) }
 
     $folderCardSpacer = New-Object Windows.Forms.Panel
     $folderCardSpacer.Dock = "Top"
@@ -749,18 +782,23 @@ function Show-FolderManager([ref]$Data) {
     # --- Card 1: Folder Icon Style ---
     $styleCard = New-Object ModernCard
     $styleCard.Location = New-Object Drawing.Point(0, 58)
-    $styleCard.Size = New-Object Drawing.Size(680, 96)
+    $styleCard.Size = New-Object Drawing.Size(680, 194)
     $styleCard.CornerRadius = 10
 
     $styleCardTitle = New-Object Windows.Forms.Label
-    $styleCardTitle.Text = "Folder Icon Style"
+    $styleCardTitle.Text = "Folder Icon Style (Default)"
     $styleCardTitle.Location = New-Object Drawing.Point(16, 13)
     $styleCardTitle.Size = New-Object Drawing.Size(260, 20)
     $styleCardTitle.Font = $fontSection
 
     $styleDefs = @(
         @{ Id = "Squircle";    Name = "Squircle";           Sub = "Classic frosted glass tile" },
-        @{ Id = "StackedDeck"; Name = "Stacked Glass Deck"; Sub = "Layered translucent cards" }
+        @{ Id = "StackedDeck"; Name = "Stacked Glass Deck"; Sub = "Layered translucent cards" },
+        @{ Id = "Circle";      Name = "Circle";             Sub = "Smooth circular glass badge" },
+        @{ Id = "Star";        Name = "Star";               Sub = "Five-pointed glass star" },
+        @{ Id = "Heart";       Name = "Heart";              Sub = "Soft rounded glass heart" },
+        @{ Id = "Hexagon";     Name = "Hexagon";            Sub = "Crisp geometric hexagon" },
+        @{ Id = "Shield";      Name = "Shield";             Sub = "Pointed crest glass shield" }
     )
     $styleButtons = New-Object System.Collections.Generic.List[ModernButton]
     foreach ($sDef in $styleDefs) {
@@ -777,7 +815,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 1b: Desktop Folder Labels ---
     $labelVisCard = New-Object ModernCard
-    $labelVisCard.Location = New-Object Drawing.Point(0, 166)
+    $labelVisCard.Location = New-Object Drawing.Point(0, 264)
     $labelVisCard.Size = New-Object Drawing.Size(680, 96)
     $labelVisCard.CornerRadius = 10
 
@@ -807,7 +845,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 2: Shortcut Hover Feedback ---
     $hoverCard = New-Object ModernCard
-    $hoverCard.Location = New-Object Drawing.Point(0, 274)
+    $hoverCard.Location = New-Object Drawing.Point(0, 372)
     $hoverCard.Size = New-Object Drawing.Size(680, 148)
     $hoverCard.CornerRadius = 10
 
@@ -839,7 +877,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 3: Single-Click Selection Style ---
     $selCard = New-Object ModernCard
-    $selCard.Location = New-Object Drawing.Point(0, 434)
+    $selCard.Location = New-Object Drawing.Point(0, 532)
     $selCard.Size = New-Object Drawing.Size(680, 148)
     $selCard.CornerRadius = 10
 
@@ -872,7 +910,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 4: Popup Animation ---
     $animCard = New-Object ModernCard
-    $animCard.Location = New-Object Drawing.Point(0, 594)
+    $animCard.Location = New-Object Drawing.Point(0, 692)
     $animCard.Size = New-Object Drawing.Size(680, 188)
     $animCard.CornerRadius = 10
 
@@ -909,7 +947,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 5: Grid Layout & Density ---
     $layoutCard = New-Object ModernCard
-    $layoutCard.Location = New-Object Drawing.Point(0, 794)
+    $layoutCard.Location = New-Object Drawing.Point(0, 892)
     $layoutCard.Size = New-Object Drawing.Size(680, 148)
     $layoutCard.CornerRadius = 10
 
@@ -988,7 +1026,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 6: Icon & Popup Size ---
     $sizeCard = New-Object ModernCard
-    $sizeCard.Location = New-Object Drawing.Point(0, 954)
+    $sizeCard.Location = New-Object Drawing.Point(0, 1052)
     $sizeCard.Size = New-Object Drawing.Size(680, 138)
     $sizeCard.CornerRadius = 10
 
@@ -1050,7 +1088,7 @@ function Show-FolderManager([ref]$Data) {
 
     # --- Card 7: Liquid Glass Opacity ---
     $opacityCard = New-Object ModernCard
-    $opacityCard.Location = New-Object Drawing.Point(0, 1104)
+    $opacityCard.Location = New-Object Drawing.Point(0, 1202)
     $opacityCard.Size = New-Object Drawing.Size(680, 178)
     $opacityCard.CornerRadius = 10
 
@@ -1146,10 +1184,6 @@ function Show-FolderManager([ref]$Data) {
         $gapY = 8
 
         $styleTileW = [Math]::Floor(($availW - ($padX * 2) - $gapX) / 2)
-        for ($sIdx = 0; $sIdx -lt $styleButtons.Count; $sIdx++) {
-            $styleButtons[$sIdx].Location = New-Object Drawing.Point(($padX + ($sIdx * ($styleTileW + $gapX))), 42)
-            $styleButtons[$sIdx].Size = New-Object Drawing.Size($styleTileW, 42)
-        }
         for ($mIdx = 0; $mIdx -lt $layoutModeButtons.Count; $mIdx++) {
             $layoutModeButtons[$mIdx].Location = New-Object Drawing.Point(($padX + ($mIdx * ($styleTileW + $gapX))), 42)
             $layoutModeButtons[$mIdx].Size = New-Object Drawing.Size($styleTileW, 42)
@@ -1157,6 +1191,12 @@ function Show-FolderManager([ref]$Data) {
 
         $tileW = [Math]::Floor(($availW - ($padX * 2) - ($gapX * 2)) / 3)
         $tileH = 42
+        for ($sIdx = 0; $sIdx -lt $styleButtons.Count; $sIdx++) {
+            $sc = $sIdx % 3
+            $sr = [Math]::Floor($sIdx / 3)
+            $styleButtons[$sIdx].Location = New-Object Drawing.Point(($padX + ($sc * ($tileW + $gapX))), (42 + ($sr * ($tileH + $gapY))))
+            $styleButtons[$sIdx].Size = New-Object Drawing.Size($tileW, $tileH)
+        }
         for ($lIdx = 0; $lIdx -lt $labelModeButtons.Count; $lIdx++) {
             $labelModeButtons[$lIdx].Location = New-Object Drawing.Point(($padX + ($lIdx * ($tileW + $gapX))), 42)
             $labelModeButtons[$lIdx].Size = New-Object Drawing.Size($tileW, $tileH)
@@ -1289,9 +1329,10 @@ function Show-FolderManager([ref]$Data) {
         $folderCard.CardBackColor = $t.Card
         $folderCard.BorderColor = $t.Border
         $folderCard.BackColor = $t.Card
-        $renameLabel.BackColor = $t.Card; $renameLabel.ForeColor = $t.TextMuted
-        $tintLabel.BackColor = $t.Card;   $tintLabel.ForeColor = $t.TextMuted
-        $tintHexLabel.BackColor = $t.Card; $tintHexLabel.ForeColor = $t.TextMuted
+        $renameLabel.BackColor = $t.Card;      $renameLabel.ForeColor = $t.TextMuted
+        $tintLabel.BackColor = $t.Card;        $tintLabel.ForeColor = $t.TextMuted
+        $tintHexLabel.BackColor = $t.Card;     $tintHexLabel.ForeColor = $t.TextMuted
+        $folderShapeLabel.BackColor = $t.Card; $folderShapeLabel.ForeColor = $t.TextMuted
         $folderCardDiv.BackColor = $t.Divider
 
         $renameWrap.OuterBackColor = $t.Card
@@ -1306,6 +1347,7 @@ function Show-FolderManager([ref]$Data) {
         Style-Btn $restoreFolderIconBtn $t "Secondary" $t.Card
         Style-Btn $customTintBtn $t "Secondary" $t.Card
         Style-Btn $clearTintBtn $t "Secondary" $t.Card
+        foreach ($fsb in $folderShapeButtons) { Style-Btn $fsb $t "Segment" $t.Card }
 
         foreach ($sw in $tintPresetButtons) {
             $sw.OuterBackColor = $t.Card
@@ -1563,6 +1605,15 @@ function Show-FolderManager([ref]$Data) {
                 $sw.Enabled = $true
                 $sw.IsSelected = ([string]$sw.Tag -eq $activeHex)
             }
+
+            $activeShape = ""
+            if ($target.PSObject.Properties['folderStyle'] -and ![string]::IsNullOrWhiteSpace([string]$target.folderStyle)) {
+                $activeShape = [string]$target.folderStyle
+            }
+            foreach ($fsb in $folderShapeButtons) {
+                $fsb.Enabled = $true
+                $fsb.IsActive = ([string]$fsb.Tag -eq $activeShape)
+            }
         } else {
             $renameBox.Text = ""
             $renameBox.Enabled = $false
@@ -1585,6 +1636,10 @@ function Show-FolderManager([ref]$Data) {
             foreach ($sw in $tintPresetButtons) {
                 $sw.Enabled = $false
                 $sw.IsSelected = $false
+            }
+            foreach ($fsb in $folderShapeButtons) {
+                $fsb.Enabled = $false
+                $fsb.IsActive = $false
             }
         }
 
@@ -1783,6 +1838,88 @@ function Show-FolderManager([ref]$Data) {
             $statusLabel.Text = "Reset glass tint to neutral glass for '$($folder.name)'."
         } else {
             $statusLabel.Text = "Applied $norm glass tint & expanded glow to '$($folder.name)'."
+        }
+    }
+
+    function script:Add-FolderShapeBangs($BangList, [string]$Cfg, [string]$StyleName) {
+        $sm = Get-FolderShapeMetrics $StyleName
+        foreach ($k in @("FolderStyle","ShowStackDeck","ShowShapeRect","ShowShapeCircle","ShowShapeStar","ShowShapeHeart","ShowShapeHexagon","ShowShapeShield","PreviewOffX","PreviewOffY","PreviewStep","PreviewSize","CustomIconSize","CustomIconOffY")) {
+            $BangList.Add("[!SetVariable $k `"$($sm[$k])`" `"$Cfg`"]")
+        }
+        $deckAct = if ($sm.ShowStackDeck -eq "1") { "!ShowMeter" } else { "!HideMeter" }
+        $BangList.Add("[$deckAct FolderStackDeck `"$Cfg`"]")
+        $shapePairs = @(
+            @{ Flag = $sm.ShowShapeRect;    Glow = "FolderIconGlow";        Front = "FolderIcon" },
+            @{ Flag = $sm.ShowShapeCircle;  Glow = "FolderIconGlowCircle";  Front = "FolderIconCircle" },
+            @{ Flag = $sm.ShowShapeStar;    Glow = "FolderIconGlowStar";    Front = "FolderIconStar" },
+            @{ Flag = $sm.ShowShapeHeart;   Glow = "FolderIconGlowHeart";   Front = "FolderIconHeart" },
+            @{ Flag = $sm.ShowShapeHexagon; Glow = "FolderIconGlowHexagon"; Front = "FolderIconHexagon" },
+            @{ Flag = $sm.ShowShapeShield;  Glow = "FolderIconGlowShield";  Front = "FolderIconShield" }
+        )
+        foreach ($sp in $shapePairs) {
+            $act = if ($sp.Flag -eq "1") { "!ShowMeter" } else { "!HideMeter" }
+            $BangList.Add("[$act $($sp.Glow) `"$Cfg`"][$act $($sp.Front) `"$Cfg`"]")
+        }
+        $BangList.Add("[!UpdateMeter * `"$Cfg`"][!Redraw `"$Cfg`"]")
+    }
+
+    function script:Apply-FolderShape([string]$ShapeOverride) {
+        $folder = Get-TargetFolder
+        if (!$folder) { return }
+        $validStyles = @("Squircle", "StackedDeck", "Circle", "Star", "Heart", "Hexagon", "Shield")
+        $norm = if ($ShapeOverride -in $validStyles) { $ShapeOverride } else { "" }
+
+        if ([string]::IsNullOrEmpty($norm)) {
+            if ($folder.PSObject.Properties['folderStyle']) { $folder.PSObject.Properties.Remove('folderStyle') }
+        } else {
+            if ($folder.PSObject.Properties['folderStyle']) { $folder.folderStyle = $norm }
+            else { $folder | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $norm -Force }
+        }
+
+        $globalStyle = if ($Data.Value.PSObject.Properties['folderStyle'] -and $Data.Value.folderStyle) { [string]$Data.Value.folderStyle } else { "Squircle" }
+        $effStyle = if ([string]::IsNullOrEmpty($norm)) { $globalStyle } else { $norm }
+
+        $foldersArr = @($Data.Value.folders)
+        $dirNames = [string[]](Get-FolderDirectoryNames $foldersArr)
+        $folderDirName = ""
+        for ($i = 0; $i -lt $foldersArr.Count; $i++) {
+            if ([string]$foldersArr[$i].id -eq [string]$folder.id) {
+                $folderDirName = $dirNames[$i]
+                break
+            }
+        }
+
+        $iniPath = if ($folderDirName) { Join-Path $FolderRoot "$folderDirName\Folder.ini" } else { "" }
+        $hasLiveShapeVars = $false
+        if ($iniPath -and (Test-Path $iniPath)) {
+            $existingIni = Read-IniText $iniPath
+            if ($existingIni -match '(?m)^ShowShapeCircle=' -and $existingIni -match '(?m)^PreviewOffX=') {
+                $hasLiveShapeVars = $true
+            }
+        }
+
+        Save-Data $Data.Value
+        $sync = Write-Launcher $Data.Value
+
+        if ($hasLiveShapeVars -and $folderDirName) {
+            $skinName = Get-RootConfigName
+            $cfg = "$skinName\Folders\$folderDirName"
+            $bangs = New-Object System.Collections.Generic.List[string]
+            Add-FolderShapeBangs $bangs $cfg $effStyle
+            Invoke-RainmeterBangs $bangs.ToArray()
+        } else {
+            $changedArr = if ($null -ne $sync.Changed) { [string[]]$sync.Changed } else { [string[]]@() }
+            $createdArr = if ($null -ne $sync.Created) { [string[]]$sync.Created } else { [string[]]@() }
+            $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
+            $createdPos = if ($null -ne $sync.CreatedPositions) { $sync.CreatedPositions } else { @{} }
+            Refresh-Skin $Data.Value -TargetFolders $changedArr -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos
+        }
+
+        Update-FolderCard
+        if ([string]::IsNullOrEmpty($norm)) {
+            $statusLabel.Text = "Reset '$($folder.name)' to follow Global Icon Shape ($globalStyle)."
+        } else {
+            $statusLabel.Text = "Applied '$norm' icon shape to '$($folder.name)'."
         }
     }
 
@@ -2319,6 +2456,13 @@ function Show-FolderManager([ref]$Data) {
         Apply-FolderTint ""
     })
 
+    foreach ($fsb in $folderShapeButtons) {
+        $fsb.Add_Click({
+            param($sender, $e)
+            Apply-FolderShape ([string]$sender.Tag)
+        })
+    }
+
     $relocateButton.Add_Click({
         $selCtx = Get-SelectedShortcutContext
         if (!$selCtx -or !$selCtx.App) { return }
@@ -2395,44 +2539,50 @@ function Show-FolderManager([ref]$Data) {
             if ($Data.Value.PSObject.Properties['folderStyle']) { $Data.Value.folderStyle = $chosenStyle }
             else { $Data.Value | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $chosenStyle -Force }
 
-            $showDeckVal = if ($chosenStyle -eq "StackedDeck") { "1" } else { "0" }
             $skinName = Get-RootConfigName
-            $folderNames = [string[]](Get-FolderDirectoryNames $Data.Value.folders)
+            $foldersArr = @($Data.Value.folders)
+            $folderNames = [string[]](Get-FolderDirectoryNames $foldersArr)
 
-            $allHaveLiveVar = ($folderNames.Count -gt 0)
+            $allHaveLiveVar = ($folderNames.Length -gt 0)
             foreach ($folderName in $folderNames) {
                 $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
                 if (!(Test-Path $iniPath)) { $allHaveLiveVar = $false; break }
                 $rawCheck = Read-IniText $iniPath
-                if ($rawCheck -notmatch '(?m)^ShowStackDeck=') { $allHaveLiveVar = $false; break }
+                if ($rawCheck -notmatch '(?m)^ShowShapeCircle=' -or $rawCheck -notmatch '(?m)^PreviewOffX=') { $allHaveLiveVar = $false; break }
             }
 
+            $customCount = 0
             if ($allHaveLiveVar) {
                 Save-Data $Data.Value
+                [void](Write-Launcher $Data.Value)
                 $bangList = New-Object System.Collections.Generic.List[string]
-                $meterBang = if ($chosenStyle -eq "StackedDeck") { "!ShowMeter" } else { "!HideMeter" }
-                foreach ($folderName in $folderNames) {
-                    $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
-                    $raw = Read-IniText $iniPath
-                    $updated = [Regex]::Replace($raw, '(?m)^FolderStyle=.*$', "FolderStyle=$chosenStyle")
-                    $updated = [Regex]::Replace($updated, '(?m)^ShowStackDeck=.*$', "ShowStackDeck=$showDeckVal")
-                    if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
-                        Write-IniText $iniPath $updated
+                for ($fi = 0; $fi -lt $folderNames.Length; $fi++) {
+                    $fObj = $foldersArr[$fi]
+                    $hasOverride = ($fObj.PSObject.Properties['folderStyle'] -and ![string]::IsNullOrWhiteSpace([string]$fObj.folderStyle))
+                    if ($hasOverride) {
+                        $customCount++
+                        continue
                     }
-                    $cfg = "$skinName\Folders\$folderName"
-                    $bangList.Add("[!SetVariable FolderStyle `"$chosenStyle`" `"$cfg`"]")
-                    $bangList.Add("[!SetVariable ShowStackDeck `"$showDeckVal`" `"$cfg`"]")
-                    $bangList.Add("[$meterBang FolderStackDeck `"$cfg`"]")
-                    $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
+                    $cfg = "$skinName\Folders\$($folderNames[$fi])"
+                    Add-FolderShapeBangs $bangList $cfg $chosenStyle
                 }
-                Invoke-RainmeterBangs $bangList.ToArray()
+                if ($bangList.Count -gt 0) {
+                    Invoke-RainmeterBangs $bangList.ToArray()
+                }
             } else {
                 Commit-ManagerChanges
+                foreach ($fObj in $foldersArr) {
+                    if ($fObj.PSObject.Properties['folderStyle'] -and ![string]::IsNullOrWhiteSpace([string]$fObj.folderStyle)) { $customCount++ }
+                }
             }
 
             Sync-AppearanceSelections
-            $styleLabel = if ($chosenStyle -eq "StackedDeck") { "Stacked Glass Deck" } else { "Squircle" }
-            $statusLabel.Text = "Applied '$styleLabel' folder icon style to all folders."
+            $styleLabel = [string]$sender.Text
+            if ($customCount -gt 0) {
+                $statusLabel.Text = "Set default folder icon style to '$styleLabel' ($customCount folder(s) keep custom shapes)."
+            } else {
+                $statusLabel.Text = "Applied '$styleLabel' folder icon style to all folders."
+            }
         })
     }
 

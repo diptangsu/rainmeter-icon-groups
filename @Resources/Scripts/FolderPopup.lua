@@ -181,6 +181,18 @@ function Initialize()
     if not psVar or psVar == '' then
         initSizeBangs = initSizeBangs .. '[!SetVariable PopupSizeScale 1]'
     end
+    local rectVar = SKIN:GetVariable('ShowShapeRect')
+    if not rectVar or rectVar == '' then
+        initSizeBangs = initSizeBangs ..
+            '[!SetVariable ShowShapeRect 1]' ..
+            '[!SetVariable ShowShapeCircle 0]' ..
+            '[!SetVariable ShowShapeStar 0]' ..
+            '[!SetVariable ShowShapeHeart 0]' ..
+            '[!SetVariable ShowShapeHexagon 0]' ..
+            '[!SetVariable ShowShapeShield 0]' ..
+            '[!SetVariable PreviewOffX 6][!SetVariable PreviewOffY 6][!SetVariable PreviewStep 20][!SetVariable PreviewSize 16]' ..
+            '[!SetVariable CustomIconSize 32][!SetVariable CustomIconOffY 0]'
+    end
 
     cachedPopupScale = tonumber(psVar) or 1.0
     if cachedPopupScale < 0.5 then cachedPopupScale = 0.5 elseif cachedPopupScale > 2.0 then cachedPopupScale = 2.0 end

@@ -380,6 +380,36 @@ function Get-FolderDirectoryNames($Folders) {
     return ,$names.ToArray()
 }
 
+function Get-FolderShapeMetrics([string]$StyleName) {
+    $validStyles = @("Squircle", "StackedDeck", "Circle", "Star", "Heart", "Hexagon", "Shield")
+    $s = if ($StyleName -in $validStyles) { $StyleName } else { "Squircle" }
+    $previewOffX = "6"; $previewOffY = "6"; $previewStep = "20"; $previewSize = "16"
+    $customSize = "32"; $customOffY = "0"
+    switch ($s) {
+        "Circle"  { $previewOffX = "8.5";  $previewOffY = "8.5";  $previewStep = "17"; $previewSize = "14"; $customSize = "30"; $customOffY = "0" }
+        "Hexagon" { $previewOffX = "8.5";  $previewOffY = "8.5";  $previewStep = "17"; $previewSize = "14"; $customSize = "30"; $customOffY = "0" }
+        "Star"    { $previewOffX = "12";   $previewOffY = "13.5"; $previewStep = "13"; $previewSize = "11"; $customSize = "22"; $customOffY = "1.5" }
+        "Heart"   { $previewOffX = "10.5"; $previewOffY = "7.5";  $previewStep = "15"; $previewSize = "12"; $customSize = "25"; $customOffY = "-2.5" }
+        "Shield"  { $previewOffX = "9.5";  $previewOffY = "6.5";  $previewStep = "16"; $previewSize = "13"; $customSize = "27"; $customOffY = "-2.5" }
+    }
+    return @{
+        FolderStyle      = $s
+        ShowStackDeck    = if ($s -eq "StackedDeck") { "1" } else { "0" }
+        ShowShapeRect    = if ($s -in @("Squircle", "StackedDeck")) { "1" } else { "0" }
+        ShowShapeCircle  = if ($s -eq "Circle")  { "1" } else { "0" }
+        ShowShapeStar    = if ($s -eq "Star")    { "1" } else { "0" }
+        ShowShapeHeart   = if ($s -eq "Heart")   { "1" } else { "0" }
+        ShowShapeHexagon = if ($s -eq "Hexagon") { "1" } else { "0" }
+        ShowShapeShield  = if ($s -eq "Shield")  { "1" } else { "0" }
+        PreviewOffX      = $previewOffX
+        PreviewOffY      = $previewOffY
+        PreviewStep      = $previewStep
+        PreviewSize      = $previewSize
+        CustomIconSize   = $customSize
+        CustomIconOffY   = $customOffY
+    }
+}
+
 function Write-Launcher($Data) {
     Write-MonitorMetrics
     $folders = @($Data.folders)
@@ -418,9 +448,9 @@ function Write-Launcher($Data) {
     }
 
     $animMode = if ($Data.PSObject.Properties['animation'] -and $Data.animation) { [string]$Data.animation } else { "ExpandCollapse" }
+    $validFolderStyles = @("Squircle", "StackedDeck", "Circle", "Star", "Heart", "Hexagon", "Shield")
     $folderStyleMode = if ($Data.PSObject.Properties['folderStyle'] -and $Data.folderStyle) { [string]$Data.folderStyle } else { "Squircle" }
-    if ($folderStyleMode -notin @("Squircle", "StackedDeck")) { $folderStyleMode = "Squircle" }
-    $showStackDeck = if ($folderStyleMode -eq "StackedDeck") { 1 } else { 0 }
+    if ($folderStyleMode -notin $validFolderStyles) { $folderStyleMode = "Squircle" }
 
     $folderLabelMode = if ($Data.PSObject.Properties['folderLabelMode'] -and $Data.folderLabelMode) { [string]$Data.folderLabelMode } else { "Always" }
     if ($folderLabelMode -notin @("Always", "Hover", "Hidden")) { $folderLabelMode = "Always" }
@@ -544,8 +574,26 @@ function Write-Launcher($Data) {
         $folderLines.Add("FolderID=$folderId")
         $folderLines.Add("FolderName=$(Escape-Ini ([string]$folder.name))")
         $folderLines.Add("AnimStyle=$animMode")
-        $folderLines.Add("FolderStyle=$folderStyleMode")
-        $folderLines.Add("ShowStackDeck=$showStackDeck")
+        $effFolderStyle = $folderStyleMode
+        if ($folder.PSObject.Properties['folderStyle'] -and ![string]::IsNullOrWhiteSpace([string]$folder.folderStyle)) {
+            $perStyle = [string]$folder.folderStyle
+            if ($perStyle -in $validFolderStyles) { $effFolderStyle = $perStyle }
+        }
+        $sm = Get-FolderShapeMetrics $effFolderStyle
+        $folderLines.Add("FolderStyle=$($sm.FolderStyle)")
+        $folderLines.Add("ShowStackDeck=$($sm.ShowStackDeck)")
+        $folderLines.Add("ShowShapeRect=$($sm.ShowShapeRect)")
+        $folderLines.Add("ShowShapeCircle=$($sm.ShowShapeCircle)")
+        $folderLines.Add("ShowShapeStar=$($sm.ShowShapeStar)")
+        $folderLines.Add("ShowShapeHeart=$($sm.ShowShapeHeart)")
+        $folderLines.Add("ShowShapeHexagon=$($sm.ShowShapeHexagon)")
+        $folderLines.Add("ShowShapeShield=$($sm.ShowShapeShield)")
+        $folderLines.Add("PreviewOffX=$($sm.PreviewOffX)")
+        $folderLines.Add("PreviewOffY=$($sm.PreviewOffY)")
+        $folderLines.Add("PreviewStep=$($sm.PreviewStep)")
+        $folderLines.Add("PreviewSize=$($sm.PreviewSize)")
+        $folderLines.Add("CustomIconSize=$($sm.CustomIconSize)")
+        $folderLines.Add("CustomIconOffY=$($sm.CustomIconOffY)")
         $folderLines.Add("FolderLabelMode=$folderLabelMode")
         $folderLines.Add("FolderLabelHidden=$folderLabelHidden")
         $folderLines.Add("FolderLabelAlpha=$folderLabelAlpha")
@@ -618,10 +666,10 @@ function Write-Launcher($Data) {
             $folderLines.Add("[FolderCustomIconOverlay]")
             $folderLines.Add("Meter=Image")
             $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$folderIcon")
-            $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Floor((Round(48 * #FolderSizeScale#) - Round(32 * #FolderSizeScale#)) / 2)) + #IconOffsetX#)")
-            $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Floor((Round(48 * #FolderSizeScale#) - Round(32 * #FolderSizeScale#)) / 2)) + #IconOffsetY#)")
-            $folderLines.Add("W=(Round(32 * #FolderSizeScale#))")
-            $folderLines.Add("H=(Round(32 * #FolderSizeScale#))")
+            $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Floor((Round(48 * #FolderSizeScale#) - Round(#CustomIconSize# * #FolderSizeScale#)) / 2)) + #IconOffsetX#)")
+            $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Floor((Round(48 * #FolderSizeScale#) - Round(#CustomIconSize# * #FolderSizeScale#)) / 2) + Round(#CustomIconOffY# * #FolderSizeScale#)) + #IconOffsetY#)")
+            $folderLines.Add("W=(Round(#CustomIconSize# * #FolderSizeScale#))")
+            $folderLines.Add("H=(Round(#CustomIconSize# * #FolderSizeScale#))")
             $folderLines.Add("ImageAlpha=#PreviewAlpha#")
             $folderLines.Add("PreserveAspectRatio=1")
             $folderLines.Add("DynamicVariables=1")
@@ -636,18 +684,16 @@ function Write-Launcher($Data) {
                 $pApp = $apps[$p]
                 $pCol = $p % 2
                 $pRow = [Math]::Floor($p / 2)
-                $pOffX = 6 + ($pCol * 20)
-                $pOffY = 6 + ($pRow * 20)
                 $pIcon = [string]$pApp.icon
                 if (!$pIcon -or !$iconSet.Contains($pIcon)) { $pIcon = "app_default.png" }
 
                 $folderLines.Add("[FolderPreview_${p}]")
                 $folderLines.Add("Meter=Image")
                 $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$pIcon")
-                $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Round($pOffX * #FolderSizeScale#)) + #IconOffsetX#)")
-                $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Round($pOffY * #FolderSizeScale#)) + #IconOffsetY#)")
-                $folderLines.Add("W=(Round(16 * #FolderSizeScale#))")
-                $folderLines.Add("H=(Round(16 * #FolderSizeScale#))")
+                $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Round((#PreviewOffX# + ($pCol * #PreviewStep#)) * #FolderSizeScale#)) + #IconOffsetX#)")
+                $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Round((#PreviewOffY# + ($pRow * #PreviewStep#)) * #FolderSizeScale#)) + #IconOffsetY#)")
+                $folderLines.Add("W=(Round(#PreviewSize# * #FolderSizeScale#))")
+                $folderLines.Add("H=(Round(#PreviewSize# * #FolderSizeScale#))")
                 $folderLines.Add("ImageAlpha=#PreviewAlpha#")
                 $folderLines.Add("PreserveAspectRatio=1")
                 $folderLines.Add("DynamicVariables=1")

@@ -8,7 +8,7 @@ param(
     [int]$ToIndex = -1,
     [ValidateSet("ExpandCollapse","ElasticBounce","SubtlePop","Settle","VerticalBounce","Snap","Slide","Fade","None")]
     [string]$AnimStyle = "ExpandCollapse",
-    [ValidateSet("Squircle","StackedDeck")]
+    [ValidateSet("Squircle","StackedDeck","Circle","Star","Heart","Hexagon","Shield")]
     [string]$FolderStyle = "Squircle",
     [ValidateSet("Default","TintedSheen","RadialSpotlight","IconLift","CornerBrackets")]
     [string]$HoverStyle = "Default",
