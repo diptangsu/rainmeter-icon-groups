@@ -416,8 +416,14 @@ function Write-Launcher($Data) {
     if (!(Test-Path $FolderTemplate)) {
         throw "Missing shared folder template: $FolderTemplate"
     }
+    if (!(Test-Path $PopupTemplate)) {
+        throw "Missing shared popup template: $PopupTemplate"
+    }
     if (!(Test-Path $FolderRoot)) {
         New-Item -ItemType Directory -Path $FolderRoot -Force | Out-Null
+    }
+    if (!(Test-Path $PopupRoot)) {
+        New-Item -ItemType Directory -Path $PopupRoot -Force | Out-Null
     }
 
     # Cache existing icon filenames once for O(1) lookups during generation
@@ -444,6 +450,14 @@ function Write-Launcher($Data) {
                     }
                 }
             } catch {}
+        }
+    }
+
+    $existingPopupSet = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
+    $existingPopupDirs = @(Get-ChildItem -LiteralPath $PopupRoot -Directory -ErrorAction SilentlyContinue)
+    foreach ($pdir in $existingPopupDirs) {
+        if (Test-Path (Join-Path $pdir.FullName "Popup.ini")) {
+            [void]$existingPopupSet.Add($pdir.Name)
         }
     }
 
@@ -508,17 +522,25 @@ function Write-Launcher($Data) {
     $boxPadTop     = [Math]::Max(3, [int][Math]::Round(6 * $popupSizeNum))
     $labelPadW     = [Math]::Max(6, [int][Math]::Round(10 * $popupSizeNum))
 
-    # Only delete directories for folders that were removed from Data.json
+    # Delete directories for folders that were removed from Data.json (both Folders\ and Popups\)
     $removedFolders = New-Object System.Collections.Generic.List[string]
     foreach ($dir in $existingDirs) {
         if ($dir.Name -notin $validNames) {
-            [void]$removedFolders.Add($dir.Name)
+            if (!$removedFolders.Contains($dir.Name)) { [void]$removedFolders.Add($dir.Name) }
             Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($pdir in $existingPopupDirs) {
+        if ($pdir.Name -notin $validNames) {
+            if (!$removedFolders.Contains($pdir.Name)) { [void]$removedFolders.Add($pdir.Name) }
+            Remove-Item -LiteralPath $pdir.FullName -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 
     $changedFolders = New-Object System.Collections.Generic.List[string]
     $createdFolders = New-Object System.Collections.Generic.List[string]
+    $changedPopups  = New-Object System.Collections.Generic.List[string]
+    $createdPopups  = New-Object System.Collections.Generic.List[string]
     $createdPositions = @{}
     $primaryOrigin = $null
     $invCulture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -529,9 +551,15 @@ function Write-Launcher($Data) {
         $folderId = [string]$folder.id
         $folderName = $validNames[$i]
         $isNewlyCreated = !$existingDirSet.Contains($folderName)
+        $isPopupNewlyCreated = !$existingPopupSet.Contains($folderName)
+
         $folderDir = Join-Path $FolderRoot $folderName
         if (!(Test-Path $folderDir)) {
             New-Item -ItemType Directory -Path $folderDir -Force | Out-Null
+        }
+        $popupDir = Join-Path $PopupRoot $folderName
+        if (!(Test-Path $popupDir)) {
+            New-Item -ItemType Directory -Path $popupDir -Force | Out-Null
         }
 
         if ($isNewlyCreated) {
@@ -553,63 +581,20 @@ function Write-Launcher($Data) {
             }
             $createdPositions[$folderName] = $spawnPos
         }
+        if ($isPopupNewlyCreated) {
+            [void]$createdPopups.Add($folderName)
+        }
 
-        $folderLines = New-Object System.Collections.Generic.List[string]
-        $folderLines.Add("[Rainmeter]")
-        $folderLines.Add("Update=16")
-        $folderLines.Add("DefaultUpdateDivider=-1")
-        $folderLines.Add("AccurateText=1")
-        $folderLines.Add("DynamicWindowSize=1")
-        $folderLines.Add("Draggable=1")
-        $folderLines.Add("KeepPosition=1")
-        $folderLines.Add("KeepOnScreen=0")
-        $folderLines.Add("SolidColor=0,0,0,1")
-        $folderLines.Add("")
-        $folderLines.Add("[Metadata]")
-        $folderLines.Add("Name=$(Escape-Ini ([string]$folder.name)) Folder")
-        $folderLines.Add("Author=Custom")
-        $folderLines.Add("Version=3.0")
-        $folderLines.Add("")
-        $folderLines.Add("[Variables]")
-        $folderLines.Add("FolderID=$folderId")
-        $folderLines.Add("FolderName=$(Escape-Ini ([string]$folder.name))")
-        $folderLines.Add("AnimStyle=$animMode")
+        $escapedFolderName = Escape-Ini ([string]$folder.name)
         $effFolderStyle = $folderStyleMode
         if ($folder.PSObject.Properties['folderStyle'] -and ![string]::IsNullOrWhiteSpace([string]$folder.folderStyle)) {
             $perStyle = [string]$folder.folderStyle
             if ($perStyle -in $validFolderStyles) { $effFolderStyle = $perStyle }
         }
         $sm = Get-FolderShapeMetrics $effFolderStyle
-        $folderLines.Add("FolderStyle=$($sm.FolderStyle)")
-        $folderLines.Add("ShowStackDeck=$($sm.ShowStackDeck)")
-        $folderLines.Add("ShowShapeRect=$($sm.ShowShapeRect)")
-        $folderLines.Add("ShowShapeCircle=$($sm.ShowShapeCircle)")
-        $folderLines.Add("ShowShapeStar=$($sm.ShowShapeStar)")
-        $folderLines.Add("ShowShapeHeart=$($sm.ShowShapeHeart)")
-        $folderLines.Add("ShowShapeHexagon=$($sm.ShowShapeHexagon)")
-        $folderLines.Add("ShowShapeShield=$($sm.ShowShapeShield)")
-        $folderLines.Add("PreviewOffX=$($sm.PreviewOffX)")
-        $folderLines.Add("PreviewOffY=$($sm.PreviewOffY)")
-        $folderLines.Add("PreviewStep=$($sm.PreviewStep)")
-        $folderLines.Add("PreviewSize=$($sm.PreviewSize)")
-        $folderLines.Add("CustomIconSize=$($sm.CustomIconSize)")
-        $folderLines.Add("CustomIconOffY=$($sm.CustomIconOffY)")
-        $folderLines.Add("FolderLabelMode=$folderLabelMode")
-        $folderLines.Add("FolderLabelHidden=$folderLabelHidden")
-        $folderLines.Add("FolderLabelAlpha=$folderLabelAlpha")
-        $folderLines.Add("HoverStyle=$hoverStyleMode")
-        $folderLines.Add("SelectionStyle=$selectionStyleMode")
-        $folderLines.Add("FolderAlphaScale=$folderAlphaScale")
-        $folderLines.Add("PopupAlphaScale=$popupAlphaScale")
-        $folderLines.Add("PreviewAlpha=$previewAlpha")
-        $folderLines.Add("FolderSizeScale=$folderSizeScale")
-        $folderLines.Add("PopupSizeScale=$popupSizeScale")
 
         $folderAccent = if ($folder.PSObject.Properties['accentColor']) { [string]$folder.accentColor } else { "" }
         $tintPalette = Get-FolderTintPalette $folderAccent
-        foreach ($tKey in $tintPalette.Keys) {
-            $folderLines.Add("$tKey=$($tintPalette[$tKey])")
-        }
 
         $apps = @($folder.shortcuts)
         $totalRows = [Math]::Max(1, [Math]::Ceiling([Math]::Max(1, $apps.Count) / $appCols))
@@ -632,31 +617,57 @@ function Write-Launcher($Data) {
             $appTargetChecks[$j] = Test-ShortcutTarget $sp $targetCheckShell
         }
 
-        $folderLines.Add("AppCount=$($apps.Count)")
-        $folderLines.Add("PanelWidth=$panelW")
-        $folderLines.Add("PanelHeight=$panelH")
-        $folderLines.Add("GridCols=$appCols")
-        $folderLines.Add("GridRows=$appMaxRows")
-        $folderLines.Add("GridPagination=$gridPagination")
-        $folderLines.Add("CellW=$cellW")
-        $folderLines.Add("CellH=$cellH")
-        $folderLines.Add("PadX=$padX")
-        $folderLines.Add("PadY=$padY")
-        $folderLines.Add("BottomPad=$bottomPad")
-        $folderLines.Add("IsCompact=$(if ($isCompact) { 1 } else { 0 })")
-        $folderLines.Add("IconSize=$iconSize")
-        $folderLines.Add("LabelOffset=$labelOffset")
-        $folderLines.Add("FolderPath=#CURRENTCONFIGDIR#")
-        for ($j = 0; $j -lt $apps.Count; $j++) {
-            $mFlag = if ($appTargetChecks[$j].IsValid) { 0 } else { 1 }
-            $folderLines.Add("AppMissing_${j}=$mFlag")
-            $folderLines.Add("AppId_${j}=$([string]$apps[$j].id)")
+        # =====================================================================
+        # A. DESKTOP FOLDER ICON SKIN (Folders\<Name>\Folder.ini)
+        #    Static icon only - never resizes, moves, or redraws when clicked.
+        # =====================================================================
+        $folderLines = New-Object System.Collections.Generic.List[string]
+        $folderLines.Add("[Rainmeter]")
+        $folderLines.Add("Update=16")
+        $folderLines.Add("DefaultUpdateDivider=-1")
+        $folderLines.Add("AccurateText=1")
+        $folderLines.Add("DynamicWindowSize=1")
+        $folderLines.Add("Draggable=1")
+        $folderLines.Add("KeepPosition=1")
+        $folderLines.Add("KeepOnScreen=0")
+        $folderLines.Add("BackgroundMode=1")
+        $folderLines.Add("")
+        $folderLines.Add("[Metadata]")
+        $folderLines.Add("Name=$escapedFolderName Folder")
+        $folderLines.Add("Author=Custom")
+        $folderLines.Add("Version=4.0")
+        $folderLines.Add("")
+        $folderLines.Add("[Variables]")
+        $folderLines.Add("FolderID=$folderId")
+        $folderLines.Add("FolderName=$escapedFolderName")
+        $folderLines.Add("PopupConfig=#ROOTCONFIG#\Popups\$folderName")
+        $folderLines.Add("FolderStyle=$($sm.FolderStyle)")
+        $folderLines.Add("ShowStackDeck=$($sm.ShowStackDeck)")
+        $folderLines.Add("ShowShapeRect=$($sm.ShowShapeRect)")
+        $folderLines.Add("ShowShapeCircle=$($sm.ShowShapeCircle)")
+        $folderLines.Add("ShowShapeStar=$($sm.ShowShapeStar)")
+        $folderLines.Add("ShowShapeHeart=$($sm.ShowShapeHeart)")
+        $folderLines.Add("ShowShapeHexagon=$($sm.ShowShapeHexagon)")
+        $folderLines.Add("ShowShapeShield=$($sm.ShowShapeShield)")
+        $folderLines.Add("PreviewOffX=$($sm.PreviewOffX)")
+        $folderLines.Add("PreviewOffY=$($sm.PreviewOffY)")
+        $folderLines.Add("PreviewStep=$($sm.PreviewStep)")
+        $folderLines.Add("PreviewSize=$($sm.PreviewSize)")
+        $folderLines.Add("CustomIconSize=$($sm.CustomIconSize)")
+        $folderLines.Add("CustomIconOffY=$($sm.CustomIconOffY)")
+        $folderLines.Add("FolderLabelMode=$folderLabelMode")
+        $folderLines.Add("FolderLabelHidden=$folderLabelHidden")
+        $folderLines.Add("FolderLabelAlpha=$folderLabelAlpha")
+        $folderLines.Add("FolderAlphaScale=$folderAlphaScale")
+        $folderLines.Add("PreviewAlpha=$previewAlpha")
+        $folderLines.Add("FolderSizeScale=$folderSizeScale")
+        foreach ($tKey in $tintPalette.Keys) {
+            $folderLines.Add("$tKey=$($tintPalette[$tKey])")
         }
         $folderLines.Add("")
         $folderLines.Add("@Include=#@#FolderTemplate.inc")
         $folderLines.Add("")
 
-        # Check if this folder has a custom closed overlay icon
         $folderIcon = ""
         if ($folder.PSObject.Properties['icon'] -and !([string]::IsNullOrEmpty($folder.icon))) {
             $folderIcon = [string]$folder.icon
@@ -666,8 +677,8 @@ function Write-Launcher($Data) {
             $folderLines.Add("[FolderCustomIconOverlay]")
             $folderLines.Add("Meter=Image")
             $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$folderIcon")
-            $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Floor((Round(48 * #FolderSizeScale#) - Round(#CustomIconSize# * #FolderSizeScale#)) / 2)) + #IconOffsetX#)")
-            $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Floor((Round(48 * #FolderSizeScale#) - Round(#CustomIconSize# * #FolderSizeScale#)) / 2) + Round(#CustomIconOffY# * #FolderSizeScale#)) + #IconOffsetY#)")
+            $folderLines.Add("X=(Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Floor((Round(48 * #FolderSizeScale#) - Round(#CustomIconSize# * #FolderSizeScale#)) / 2))")
+            $folderLines.Add("Y=(Max(14, Round(18 * #FolderSizeScale#)) + Floor((Round(48 * #FolderSizeScale#) - Round(#CustomIconSize# * #FolderSizeScale#)) / 2) + Round(#CustomIconOffY# * #FolderSizeScale#))")
             $folderLines.Add("W=(Round(#CustomIconSize# * #FolderSizeScale#))")
             $folderLines.Add("H=(Round(#CustomIconSize# * #FolderSizeScale#))")
             $folderLines.Add("ImageAlpha=#PreviewAlpha#")
@@ -690,8 +701,8 @@ function Write-Launcher($Data) {
                 $folderLines.Add("[FolderPreview_${p}]")
                 $folderLines.Add("Meter=Image")
                 $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$pIcon")
-                $folderLines.Add("X=((Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Round((#PreviewOffX# + ($pCol * #PreviewStep#)) * #FolderSizeScale#)) + #IconOffsetX#)")
-                $folderLines.Add("Y=((Max(14, Round(18 * #FolderSizeScale#)) + Round((#PreviewOffY# + ($pRow * #PreviewStep#)) * #FolderSizeScale#)) + #IconOffsetY#)")
+                $folderLines.Add("X=(Max(42, Round(56 * #FolderSizeScale#)) - Round(24 * #FolderSizeScale#) + Round((#PreviewOffX# + ($pCol * #PreviewStep#)) * #FolderSizeScale#))")
+                $folderLines.Add("Y=(Max(14, Round(18 * #FolderSizeScale#)) + Round((#PreviewOffY# + ($pRow * #PreviewStep#)) * #FolderSizeScale#))")
                 $folderLines.Add("W=(Round(#PreviewSize# * #FolderSizeScale#))")
                 $folderLines.Add("H=(Round(#PreviewSize# * #FolderSizeScale#))")
                 $folderLines.Add("ImageAlpha=#PreviewAlpha#")
@@ -705,26 +716,92 @@ function Write-Launcher($Data) {
             }
         }
 
+        $iniTarget = Join-Path $folderDir "Folder.ini"
+        $newContent = ($folderLines -join "`r`n") + "`r`n"
+        $needsWrite = $true
+        if ((Test-Path $iniTarget) -and (Test-IsUtf16LeBom $iniTarget)) {
+            $oldContent = Read-IniText $iniTarget
+            if ($oldContent -eq $newContent) { $needsWrite = $false }
+        }
+        if ($needsWrite) {
+            Write-IniText $iniTarget $newContent
+            [void]$changedFolders.Add($folderName)
+        }
+
+        # =====================================================================
+        # B. COMPANION POPUP OVERLAY SKIN (Popups\<Name>\Popup.ini)
+        #    Independent overlay window - pre-loaded hidden, animates inside fixed bounds.
+        # =====================================================================
+        $popupLines = New-Object System.Collections.Generic.List[string]
+        $popupLines.Add("[Rainmeter]")
+        $popupLines.Add("Update=16")
+        $popupLines.Add("DefaultUpdateDivider=-1")
+        $popupLines.Add("AccurateText=1")
+        $popupLines.Add("DynamicWindowSize=1")
+        $popupLines.Add("Draggable=0")
+        $popupLines.Add("KeepOnScreen=0")
+        $popupLines.Add("BackgroundMode=1")
+        $popupLines.Add("")
+        $popupLines.Add("[Metadata]")
+        $popupLines.Add("Name=$escapedFolderName Popup")
+        $popupLines.Add("Author=Custom")
+        $popupLines.Add("Version=4.0")
+        $popupLines.Add("")
+        $popupLines.Add("[Variables]")
+        $popupLines.Add("FolderID=$folderId")
+        $popupLines.Add("FolderName=$escapedFolderName")
+        $popupLines.Add("FolderConfig=#ROOTCONFIG#\Folders\$folderName")
+        $popupLines.Add("AnimStyle=$animMode")
+        $popupLines.Add("HoverStyle=$hoverStyleMode")
+        $popupLines.Add("SelectionStyle=$selectionStyleMode")
+        $popupLines.Add("PopupAlphaScale=$popupAlphaScale")
+        $popupLines.Add("PopupSizeScale=$popupSizeScale")
+        foreach ($tKey in $tintPalette.Keys) {
+            $popupLines.Add("$tKey=$($tintPalette[$tKey])")
+        }
+        $popupLines.Add("AppCount=$($apps.Count)")
+        $popupLines.Add("PanelWidth=$panelW")
+        $popupLines.Add("PanelHeight=$panelH")
+        $popupLines.Add("GridCols=$appCols")
+        $popupLines.Add("GridRows=$appMaxRows")
+        $popupLines.Add("GridPagination=$gridPagination")
+        $popupLines.Add("CellW=$cellW")
+        $popupLines.Add("CellH=$cellH")
+        $popupLines.Add("PadX=$padX")
+        $popupLines.Add("PadY=$padY")
+        $popupLines.Add("BottomPad=$bottomPad")
+        $popupLines.Add("IsCompact=$(if ($isCompact) { 1 } else { 0 })")
+        $popupLines.Add("IconSize=$iconSize")
+        $popupLines.Add("LabelOffset=$labelOffset")
+        for ($j = 0; $j -lt $apps.Count; $j++) {
+            $mFlag = if ($appTargetChecks[$j].IsValid) { 0 } else { 1 }
+            $popupLines.Add("AppMissing_${j}=$mFlag")
+            $popupLines.Add("AppId_${j}=$([string]$apps[$j].id)")
+        }
+        $popupLines.Add("")
+        $popupLines.Add("@Include=#@#PopupTemplate.inc")
+        $popupLines.Add("")
+
         if ($apps.Count -eq 0) {
             $emptyX = [int][Math]::Round(16 * $popupSizeNum)
             $emptyY = [int][Math]::Round(50 * $popupSizeNum)
             $emptyH = [Math]::Max(18, [int][Math]::Round(24 * $popupSizeNum))
-            $folderLines.Add("[PanelEmpty]")
-            $folderLines.Add("Meter=String")
-            $folderLines.Add("Group=PanelContent")
-            $folderLines.Add("X=(#PanelX# + $emptyX)")
-            $folderLines.Add("Y=(#PanelY# + $emptyY)")
-            $folderLines.Add("W=$($panelW - (2 * $emptyX))")
-            $folderLines.Add("H=$emptyH")
-            $folderLines.Add("Text=No shortcuts yet.")
-            $folderLines.Add("FontFace=Segoe UI Variable Text")
-            $folderLines.Add("FontSize=$emptyFontSize")
-            $folderLines.Add("FontColor=175,185,205,#AnimAlpha#")
-            $folderLines.Add("AntiAlias=1")
-            $folderLines.Add("DynamicVariables=1")
-            $folderLines.Add("Hidden=1")
-            $folderLines.Add("TransformationMatrix=#PanelMatrix#")
-            $folderLines.Add("")
+            $popupLines.Add("[PanelEmpty]")
+            $popupLines.Add("Meter=String")
+            $popupLines.Add("Group=PanelContent")
+            $popupLines.Add("X=(#PanelX# + $emptyX)")
+            $popupLines.Add("Y=(#PanelY# + $emptyY)")
+            $popupLines.Add("W=$($panelW - (2 * $emptyX))")
+            $popupLines.Add("H=$emptyH")
+            $popupLines.Add("Text=No shortcuts yet.")
+            $popupLines.Add("FontFace=Segoe UI Variable Text")
+            $popupLines.Add("FontSize=$emptyFontSize")
+            $popupLines.Add("FontColor=175,185,205,#AnimAlpha#")
+            $popupLines.Add("AntiAlias=1")
+            $popupLines.Add("DynamicVariables=1")
+            $popupLines.Add("Hidden=1")
+            $popupLines.Add("TransformationMatrix=#PanelMatrix#")
+            $popupLines.Add("")
         }
 
         for ($j = 0; $j -lt $apps.Count; $j++) {
@@ -737,7 +814,6 @@ function Write-Launcher($Data) {
             $relIconY = $padY + ($row * $cellH)
             $relLabelY = $relIconY + $labelOffset
 
-            # Full-tile hitbox dimensions (read directly by FolderPopup.lua via GetH())
             $relBoxX = $padX + ($col * $cellW) + $boxPadX
             $relBoxY = $relIconY - $boxPadTop
             $boxW = $cellW - (2 * $boxPadX)
@@ -757,24 +833,24 @@ function Write-Launcher($Data) {
             $tChk = $appTargetChecks[$j]
             $isAppMissing = !$tChk.IsValid
 
-            $folderLines.Add("[AppIcon_${j}]")
-            $folderLines.Add("Meter=Image")
-            $folderLines.Add("Group=PanelContent")
-            $folderLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$iconName")
-            $folderLines.Add("X=(#PanelX# + $relIconX)")
-            $folderLines.Add("Y=(#PanelY# + $relIconY)")
-            $folderLines.Add("W=$iconSize")
-            $folderLines.Add("H=$iconSize")
+            $popupLines.Add("[AppIcon_${j}]")
+            $popupLines.Add("Meter=Image")
+            $popupLines.Add("Group=PanelContent")
+            $popupLines.Add("ImageName=#ROOTCONFIGPATH#Icons\$iconName")
+            $popupLines.Add("X=(#PanelX# + $relIconX)")
+            $popupLines.Add("Y=(#PanelY# + $relIconY)")
+            $popupLines.Add("W=$iconSize")
+            $popupLines.Add("H=$iconSize")
             if ($isAppMissing) {
-                $folderLines.Add("ImageAlpha=(Round(110 * #AnimAlpha# / 255))")
+                $popupLines.Add("ImageAlpha=(Round(110 * #AnimAlpha# / 255))")
             } else {
-                $folderLines.Add("ImageAlpha=#AnimAlpha#")
+                $popupLines.Add("ImageAlpha=#AnimAlpha#")
             }
-            $folderLines.Add("PreserveAspectRatio=1")
-            $folderLines.Add("DynamicVariables=1")
-            $folderLines.Add("Hidden=1")
-            $folderLines.Add("TransformationMatrix=#PanelMatrix#")
-            $folderLines.Add("")
+            $popupLines.Add("PreserveAspectRatio=1")
+            $popupLines.Add("DynamicVariables=1")
+            $popupLines.Add("Hidden=1")
+            $popupLines.Add("TransformationMatrix=#PanelMatrix#")
+            $popupLines.Add("")
 
             if ($isAppMissing) {
                 $badgeSize = [Math]::Max(13, [int][Math]::Round(15 * $popupSizeNum))
@@ -787,91 +863,88 @@ function Write-Launcher($Data) {
                 $dotY   = ([Math]::Round($badgeSize * 0.76, 2)).ToString($invCulture)
                 $dotR   = ([Math]::Round([Math]::Max(0.95, $badgeSize * 0.072), 2)).ToString($invCulture)
 
-                $folderLines.Add("[AppMissingBadge_${j}]")
-                $folderLines.Add("Meter=Shape")
-                $folderLines.Add("Group=PanelContent")
-                $folderLines.Add("X=(#PanelX# + $relBadgeX)")
-                $folderLines.Add("Y=(#PanelY# + $relBadgeY)")
-                $folderLines.Add("Shape=Ellipse $bR,$bR,$bR,$bR | Fill Color 220,38,38,#AnimAlpha# | StrokeWidth 1.2 | Stroke Color 20,22,30,(Round(230 * #AnimAlpha# / 255))")
-                $folderLines.Add("Shape2=Line $bR,$barTop,$bR,$barBot | StrokeWidth $barW | StrokeStartCap Round | StrokeEndCap Round | Stroke Color 255,255,255,#AnimAlpha#")
-                $folderLines.Add("Shape3=Ellipse $bR,$dotY,$dotR,$dotR | Fill Color 255,255,255,#AnimAlpha# | StrokeWidth 0")
-                $folderLines.Add("DynamicVariables=1")
-                $folderLines.Add("Hidden=1")
-                $folderLines.Add("TransformationMatrix=#PanelMatrix#")
-                $folderLines.Add("")
+                $popupLines.Add("[AppMissingBadge_${j}]")
+                $popupLines.Add("Meter=Shape")
+                $popupLines.Add("Group=PanelContent")
+                $popupLines.Add("X=(#PanelX# + $relBadgeX)")
+                $popupLines.Add("Y=(#PanelY# + $relBadgeY)")
+                $popupLines.Add("Shape=Ellipse $bR,$bR,$bR,$bR | Fill Color 220,38,38,#AnimAlpha# | StrokeWidth 1.2 | Stroke Color 20,22,30,(Round(230 * #AnimAlpha# / 255))")
+                $popupLines.Add("Shape2=Line $bR,$barTop,$bR,$barBot | StrokeWidth $barW | StrokeStartCap Round | StrokeEndCap Round | Stroke Color 255,255,255,#AnimAlpha#")
+                $popupLines.Add("Shape3=Ellipse $bR,$dotY,$dotR,$dotR | Fill Color 255,255,255,#AnimAlpha# | StrokeWidth 0")
+                $popupLines.Add("DynamicVariables=1")
+                $popupLines.Add("Hidden=1")
+                $popupLines.Add("TransformationMatrix=#PanelMatrix#")
+                $popupLines.Add("")
             }
 
-            $folderLines.Add("[AppLabel_${j}]")
-            $folderLines.Add("Meter=String")
-            $folderLines.Add("Group=PanelContent")
-            $folderLines.Add("X=(#PanelX# + $relCenterX)")
-            $folderLines.Add("Y=(#PanelY# + $relLabelY)")
-            $folderLines.Add("W=$($cellW - $labelPadW)")
-            $folderLines.Add("H=$labelH")
-            $folderLines.Add("Text=$appName")
-            $folderLines.Add("FontFace=Segoe UI Variable Text")
-            $folderLines.Add("FontSize=$appFontSize")
-            $folderLines.Add("FontWeight=400")
+            $popupLines.Add("[AppLabel_${j}]")
+            $popupLines.Add("Meter=String")
+            $popupLines.Add("Group=PanelContent")
+            $popupLines.Add("X=(#PanelX# + $relCenterX)")
+            $popupLines.Add("Y=(#PanelY# + $relLabelY)")
+            $popupLines.Add("W=$($cellW - $labelPadW)")
+            $popupLines.Add("H=$labelH")
+            $popupLines.Add("Text=$appName")
+            $popupLines.Add("FontFace=Segoe UI Variable Text")
+            $popupLines.Add("FontSize=$appFontSize")
+            $popupLines.Add("FontWeight=400")
             if ($isAppMissing) {
-                $folderLines.Add("FontColor=255,152,152,#AnimAlpha#")
+                $popupLines.Add("FontColor=255,152,152,#AnimAlpha#")
             } else {
-                $folderLines.Add("FontColor=240,244,252,#AnimAlpha#")
+                $popupLines.Add("FontColor=240,244,252,#AnimAlpha#")
             }
-            $folderLines.Add("StringAlign=Center")
-            $folderLines.Add("StringEffect=Shadow")
-            $folderLines.Add("FontEffectColor=0,0,0,(Round(115 * #AnimAlpha# / 255))")
-            $folderLines.Add("ClipString=2")
-            $folderLines.Add("AntiAlias=1")
-            $folderLines.Add("DynamicVariables=1")
-            $folderLines.Add("Hidden=1")
-            $folderLines.Add("TransformationMatrix=#PanelMatrix#")
-            $folderLines.Add("")
+            $popupLines.Add("StringAlign=Center")
+            $popupLines.Add("StringEffect=Shadow")
+            $popupLines.Add("FontEffectColor=0,0,0,(Round(115 * #AnimAlpha# / 255))")
+            $popupLines.Add("ClipString=2")
+            $popupLines.Add("AntiAlias=1")
+            $popupLines.Add("DynamicVariables=1")
+            $popupLines.Add("Hidden=1")
+            $popupLines.Add("TransformationMatrix=#PanelMatrix#")
+            $popupLines.Add("")
 
-            # Full-tile invisible hitbox in its own group (shown only when idle to skip animation updates)
-            $folderLines.Add("[AppHitbox_${j}]")
-            $folderLines.Add("Meter=Image")
-            $folderLines.Add("Group=PanelHitboxes")
-            $folderLines.Add("SolidColor=0,0,0,1")
-            $folderLines.Add("X=(#PanelX# + $relBoxX)")
-            $folderLines.Add("Y=(#PanelY# + $relBoxY)")
-            $folderLines.Add("W=$boxW")
-            $folderLines.Add("H=$boxH")
-            $folderLines.Add("DynamicVariables=1")
-            $folderLines.Add("Hidden=1")
-            $folderLines.Add("MouseActionCursorName=HAND")
+            $popupLines.Add("[AppHitbox_${j}]")
+            $popupLines.Add("Meter=Image")
+            $popupLines.Add("Group=PanelHitboxes")
+            $popupLines.Add("SolidColor=0,0,0,1")
+            $popupLines.Add("X=(#PanelX# + $relBoxX)")
+            $popupLines.Add("Y=(#PanelY# + $relBoxY)")
+            $popupLines.Add("W=$boxW")
+            $popupLines.Add("H=$boxH")
+            $popupLines.Add("DynamicVariables=1")
+            $popupLines.Add("Hidden=1")
+            $popupLines.Add("MouseActionCursorName=HAND")
             if ($isAppMissing) {
                 $missTip = Escape-Ini ("Target not found: " + $tChk.MissingPath + " (Double-click to relocate or remove)")
-                $folderLines.Add("ToolTipTitle=Broken Shortcut")
-                $folderLines.Add("ToolTipIcon=Warning")
-                $folderLines.Add("ToolTipText=$missTip")
+                $popupLines.Add("ToolTipTitle=Broken Shortcut")
+                $popupLines.Add("ToolTipIcon=Warning")
+                $popupLines.Add("ToolTipText=$missTip")
             }
-            $folderLines.Add('MouseOverAction=[!CommandMeasure MeasureToggle "HoverApp(' + $j + ')"]')
-            $folderLines.Add('MouseLeaveAction=[!CommandMeasure MeasureToggle "UnhoverApp(' + $j + ')"]')
-            $folderLines.Add('LeftMouseUpAction=[!CommandMeasure MeasureToggle "SelectApp(' + $j + ')"]')
+            $popupLines.Add('MouseOverAction=[!CommandMeasure MeasureToggle "HoverApp(' + $j + ')"]')
+            $popupLines.Add('MouseLeaveAction=[!CommandMeasure MeasureToggle "UnhoverApp(' + $j + ')"]')
+            $popupLines.Add('LeftMouseUpAction=[!CommandMeasure MeasureToggle "SelectApp(' + $j + ')"]')
             if ($isAppMissing) {
-                $folderLines.Add('LeftMouseDoubleClickAction=[!CommandMeasure MeasureToggle "LaunchMissingApp(' + $j + ')"]')
+                $popupLines.Add('LeftMouseDoubleClickAction=[!CommandMeasure MeasureToggle "LaunchMissingApp(' + $j + ')"]')
             } else {
-                $folderLines.Add('LeftMouseDoubleClickAction=["' + $path + '"][!CommandMeasure MeasureToggle "ClosePanel()"]')
+                $popupLines.Add('LeftMouseDoubleClickAction=["' + $path + '"][!CommandMeasure MeasureToggle "ClosePanel()"]')
             }
             if ($gridPagination -eq 1) {
-                $folderLines.Add('MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]')
-                $folderLines.Add('MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]')
+                $popupLines.Add('MouseScrollUpAction=[!CommandMeasure MeasureToggle "PrevPage()"]')
+                $popupLines.Add('MouseScrollDownAction=[!CommandMeasure MeasureToggle "NextPage()"]')
             }
-            $folderLines.Add("")
+            $popupLines.Add("")
         }
 
-        $iniTarget = Join-Path $folderDir "Folder.ini"
-        $newContent = ($folderLines -join "`r`n") + "`r`n"
-        $needsWrite = $true
-        if ((Test-Path $iniTarget) -and (Test-IsUtf16LeBom $iniTarget)) {
-            $oldContent = Read-IniText $iniTarget
-            if ($oldContent -eq $newContent) {
-                $needsWrite = $false
-            }
+        $popupTarget = Join-Path $popupDir "Popup.ini"
+        $newPopupContent = ($popupLines -join "`r`n") + "`r`n"
+        $needsPopupWrite = $true
+        if ((Test-Path $popupTarget) -and (Test-IsUtf16LeBom $popupTarget)) {
+            $oldPopupContent = Read-IniText $popupTarget
+            if ($oldPopupContent -eq $newPopupContent) { $needsPopupWrite = $false }
         }
-        if ($needsWrite) {
-            Write-IniText $iniTarget $newContent
-            [void]$changedFolders.Add($folderName)
+        if ($needsPopupWrite) {
+            Write-IniText $popupTarget $newPopupContent
+            [void]$changedPopups.Add($folderName)
         }
     }
     } finally {
@@ -887,6 +960,8 @@ function Write-Launcher($Data) {
         Created          = $createdFolders.ToArray()
         CreatedPositions = $createdPositions
         Removed          = $removedFolders.ToArray()
+        ChangedPopups    = $changedPopups.ToArray()
+        CreatedPopups    = $createdPopups.ToArray()
         All              = [string[]]$validNames
     }
 }
@@ -897,7 +972,9 @@ function Refresh-Skin {
         [string[]]$TargetFolders,
         [string[]]$RemovedFolders = @(),
         [string[]]$CreatedFolders = @(),
-        [hashtable]$CreatedPositions = @{}
+        [hashtable]$CreatedPositions = @{},
+        [string[]]$TargetPopups,
+        [string[]]$CreatedPopups = @()
     )
     if (!(Test-Path $RainmeterExe)) { return }
     if ($null -eq $Data) { $Data = Load-Data }
@@ -912,6 +989,18 @@ function Refresh-Skin {
         }
     }
     $created = $createdList.ToArray()
+
+    $createdPopupSet = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
+    $createdPopupList = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $CreatedPopups) {
+        foreach ($cp in $CreatedPopups) {
+            if (![string]::IsNullOrEmpty($cp) -and $createdPopupSet.Add($cp)) { [void]$createdPopupList.Add($cp) }
+        }
+    }
+    foreach ($cf in $created) {
+        if ($createdPopupSet.Add($cf)) { [void]$createdPopupList.Add($cf) }
+    }
+    $createdPops = $createdPopupList.ToArray()
 
     $targetList = New-Object System.Collections.Generic.List[string]
     if ($PSBoundParameters.ContainsKey('TargetFolders')) {
@@ -933,6 +1022,23 @@ function Refresh-Skin {
     }
     $targets = $targetList.ToArray()
 
+    $popupTargetList = New-Object System.Collections.Generic.List[string]
+    if ($PSBoundParameters.ContainsKey('TargetPopups')) {
+        if ($null -ne $TargetPopups) {
+            foreach ($tp in $TargetPopups) {
+                if (![string]::IsNullOrEmpty($tp) -and !$popupTargetList.Contains($tp)) { [void]$popupTargetList.Add($tp) }
+            }
+        }
+    } else {
+        foreach ($tf in $targets) {
+            if (!$popupTargetList.Contains($tf)) { [void]$popupTargetList.Add($tf) }
+        }
+    }
+    foreach ($cp in $createdPops) {
+        if (!$popupTargetList.Contains($cp)) { [void]$popupTargetList.Add($cp) }
+    }
+    $popupTargets = $popupTargetList.ToArray()
+
     $removedList = New-Object System.Collections.Generic.List[string]
     if ($null -ne $RemovedFolders) {
         foreach ($rf in $RemovedFolders) {
@@ -941,7 +1047,6 @@ function Refresh-Skin {
     }
     $removed = $removedList.ToArray()
 
-    # Keep FolderState.txt in sync so Sync-FolderSkins tracks newly created/removed folders
     try {
         $stateFile = Join-Path $Resource "FolderState.txt"
         $allCurrent = [string[]](Get-FolderDirectoryNames $Data.folders)
@@ -949,18 +1054,19 @@ function Refresh-Skin {
     } catch {}
 
     $isHidden = ($Data.PSObject.Properties['foldersHidden'] -and [bool]$Data.foldersHidden)
-    $hasNewFolders = ($created.Length -gt 0)
+    $hasNewSkins = ($created.Length -gt 0 -or $createdPops.Length -gt 0)
 
-    # 1. Deactivate removed skins (and close open popups before !RefreshApp or when folders are hidden)
+    # 1. Deactivate removed skins (both Folders\ and Popups\) and close popups before !RefreshApp / hide
     $preBangs = New-Object System.Collections.Generic.List[string]
     foreach ($rem in $removed) {
         $preBangs.Add("[!DeactivateConfig `"$skinName\Folders\$rem`"]")
+        $preBangs.Add("[!DeactivateConfig `"$skinName\Popups\$rem`"]")
     }
-    if ($hasNewFolders -or $isHidden) {
-        foreach ($folderName in $targets) {
-            if (!$createdSet.Contains($folderName)) {
-                $cfg = "$skinName\Folders\$folderName"
-                $preBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+    if ($hasNewSkins -or $isHidden) {
+        foreach ($folderName in $popupTargets) {
+            if (!$createdPopupSet.Contains($folderName)) {
+                $pCfg = "$skinName\Popups\$folderName"
+                $preBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$pCfg`"]")
             }
         }
     }
@@ -968,9 +1074,8 @@ function Refresh-Skin {
         Invoke-RainmeterBangs $preBangs.ToArray() -Wait
     }
 
-    # 2. Rainmeter caches its skin directory index on startup; trigger !RefreshApp whenever
-    #    a brand-new folder directory was created so !ActivateConfig recognizes it immediately.
-    if ($hasNewFolders) {
+    # 2. Refresh Rainmeter's directory index whenever new Folders\ or Popups\ skins were created
+    if ($hasNewSkins) {
         Invoke-RainmeterBangs ([string[]]@("!RefreshApp")) -Wait
         Start-Sleep -Milliseconds 600
     }
@@ -993,15 +1098,15 @@ function Refresh-Skin {
         }
         return
     }
-    if ($targets.Length -eq 0) { return }
+    if ($targets.Length -eq 0 -and $popupTargets.Length -eq 0) { return }
 
-    # 3. Refresh existing folders in one atomic pass (no 160ms gap for clicks to race),
-    #    and hide-move-show newly created folders so they never flash at (0, 0).
+    # 3. Refresh existing skins & activate newly created Folder + Popup skins
     $existingRefreshBangs = New-Object System.Collections.Generic.List[string]
     $activateBangs = New-Object System.Collections.Generic.List[string]
     $postBangs = New-Object System.Collections.Generic.List[string]
     $createdActivateBangs = New-Object System.Collections.Generic.List[string]
     $createdPostBangs = New-Object System.Collections.Generic.List[string]
+
     foreach ($folderName in $targets) {
         $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
         if (Test-Path $iniPath) {
@@ -1018,7 +1123,20 @@ function Refresh-Skin {
                 $postBangs.Add($moveBang)
                 $createdPostBangs.Add($moveBang)
             } else {
-                $existingRefreshBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"][!ActivateConfig `"$cfg`" `"Folder.ini`"][!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
+                $existingRefreshBangs.Add("[!KeepOnScreen 0 `"$cfg`"][!ActivateConfig `"$cfg`" `"Folder.ini`"][!Refresh `"$cfg`"][!Draggable 1 `"$cfg`"]")
+            }
+        }
+    }
+
+    foreach ($folderName in $popupTargets) {
+        $pIniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
+        if (Test-Path $pIniPath) {
+            $pCfg = "$skinName\Popups\$folderName"
+            if ($createdPopupSet.Contains($folderName)) {
+                $activateBangs.Add("[!ActivateConfig `"$pCfg`" `"Popup.ini`"][!Hide `"$pCfg`"]")
+                $createdActivateBangs.Add("[!ActivateConfig `"$pCfg`" `"Popup.ini`"][!Hide `"$pCfg`"]")
+            } else {
+                $existingRefreshBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$pCfg`"][!ActivateConfig `"$pCfg`" `"Popup.ini`"][!Refresh `"$pCfg`"][!Hide `"$pCfg`"]")
             }
         }
     }
@@ -1029,16 +1147,19 @@ function Refresh-Skin {
 
     if ($activateBangs.Count -gt 0) {
         Invoke-RainmeterBangs $activateBangs.ToArray() -Wait
-        Start-Sleep -Milliseconds 180
-        Invoke-RainmeterBangs $postBangs.ToArray() -Wait
+        if ($postBangs.Count -gt 0) {
+            Start-Sleep -Milliseconds 180
+            Invoke-RainmeterBangs $postBangs.ToArray() -Wait
+        }
     }
 
-    # Safety retry for newly created folders in case Rainmeter took slightly longer to finish !RefreshApp
-    if ($hasNewFolders -and $createdActivateBangs.Count -gt 0) {
+    if ($hasNewSkins -and $createdActivateBangs.Count -gt 0) {
         Start-Sleep -Milliseconds 350
         Invoke-RainmeterBangs $createdActivateBangs.ToArray() -Wait
-        Start-Sleep -Milliseconds 120
-        Invoke-RainmeterBangs $createdPostBangs.ToArray()
+        if ($createdPostBangs.Count -gt 0) {
+            Start-Sleep -Milliseconds 120
+            Invoke-RainmeterBangs $createdPostBangs.ToArray()
+        }
     }
 }
 
@@ -1142,11 +1263,15 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
                 if (!$allDirs.Contains($dir.Name)) { [void]$allDirs.Add($dir.Name) }
             }
         }
+        if (Test-Path $PopupRoot) {
+            foreach ($pdir in @(Get-ChildItem -LiteralPath $PopupRoot -Directory -ErrorAction SilentlyContinue)) {
+                if (!$allDirs.Contains($pdir.Name)) { [void]$allDirs.Add($pdir.Name) }
+            }
+        }
 
         $closeBangs = New-Object System.Collections.Generic.List[string]
         foreach ($folderName in $allDirs) {
-            $cfg = "$rootCfg\Folders\$folderName"
-            $closeBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$cfg`"]")
+            $closeBangs.Add("[!CommandMeasure MeasureToggle `"ClosePanelInstant()`" `"$rootCfg\Popups\$folderName`"]")
         }
         if ($closeBangs.Count -gt 0) {
             Invoke-RainmeterBangs $closeBangs.ToArray()
@@ -1156,6 +1281,7 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
         $hideBangs = New-Object System.Collections.Generic.List[string]
         foreach ($folderName in $allDirs) {
             $hideBangs.Add("[!DeactivateConfig `"$rootCfg\Folders\$folderName`"]")
+            $hideBangs.Add("[!DeactivateConfig `"$rootCfg\Popups\$folderName`"]")
         }
         foreach ($tb in (Get-LauncherToggleBangs $true $rootCfg)) {
             $hideBangs.Add($tb)
@@ -1163,14 +1289,22 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
         Invoke-RainmeterBangs $hideBangs.ToArray()
     } else {
         $missingIni = $false
+        $needsRefreshApp = $false
         foreach ($folderName in $folderNames) {
-            if (!(Test-Path (Join-Path $FolderRoot "$folderName\Folder.ini"))) {
+            $fIni = Join-Path $FolderRoot "$folderName\Folder.ini"
+            $pIni = Join-Path $PopupRoot "$folderName\Popup.ini"
+            if (!(Test-Path $fIni) -or !(Test-Path $pIni)) {
                 $missingIni = $true
+                $needsRefreshApp = $true
                 break
             }
         }
         if ($missingIni) {
             [void](Write-Launcher $Data)
+            if ($needsRefreshApp) {
+                Invoke-RainmeterBangs ([string[]]@("!RefreshApp")) -Wait
+                Start-Sleep -Milliseconds 600
+            }
         }
 
         $showBangs = New-Object System.Collections.Generic.List[string]
@@ -1202,6 +1336,11 @@ function Set-FoldersVisibility($Data, [bool]$Hide) {
                     $showBangs.Add("[!ActivateConfig `"$cfg`" `"Folder.ini`"][!Show `"$cfg`"]")
                 }
             }
+            $pIniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
+            if (Test-Path $pIniPath) {
+                $pCfg = "$rootCfg\Popups\$folderName"
+                $showBangs.Add("[!ActivateConfig `"$pCfg`" `"Popup.ini`"][!Hide `"$pCfg`"]")
+            }
         }
         if ($clearedPending) { Save-Data $Data }
         foreach ($tb in (Get-LauncherToggleBangs $false $rootCfg)) {
@@ -1230,24 +1369,37 @@ function Sync-FolderSkins($Data = $null) {
     $current = [string[]](Get-FolderDirectoryNames $Data.folders)
 
     $needsIniUpgrade = $false
+    $needsNewPopupScan = $false
     foreach ($folderName in $current) {
         $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
-        if (!(Test-Path $iniPath) -or !(Test-IsUtf16LeBom $iniPath)) {
+        $pIniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
+        if (!(Test-Path $pIniPath)) {
+            $needsIniUpgrade = $true
+            $needsNewPopupScan = $true
+            break
+        }
+        if (!(Test-Path $iniPath) -or !(Test-IsUtf16LeBom $iniPath) -or !(Test-IsUtf16LeBom $pIniPath)) {
             $needsIniUpgrade = $true
             break
         }
     }
     if ($needsIniUpgrade) {
         [void](Write-Launcher $Data)
+        if ($needsNewPopupScan) {
+            Invoke-RainmeterBangs ([string[]]@("!RefreshApp")) -Wait
+            Start-Sleep -Milliseconds 600
+        }
     }
 
     $bangs = New-Object System.Collections.Generic.List[string]
     foreach ($folderName in ($previous | Where-Object { $_ -notin $current })) {
         $bangs.Add("[!DeactivateConfig `"$skinName\Folders\$folderName`"]")
+        $bangs.Add("[!DeactivateConfig `"$skinName\Popups\$folderName`"]")
     }
     if (!$isHidden) {
         foreach ($folderName in $current) {
             $bangs.Add("[!ActivateConfig `"$skinName\Folders\$folderName`" `"Folder.ini`"]")
+            $bangs.Add("[!ActivateConfig `"$skinName\Popups\$folderName`" `"Popup.ini`"][!Hide `"$skinName\Popups\$folderName`"]")
         }
     }
     Invoke-RainmeterBangs $bangs.ToArray() -Wait
@@ -1256,6 +1408,7 @@ function Sync-FolderSkins($Data = $null) {
         $refreshBangs = New-Object System.Collections.Generic.List[string]
         foreach ($folderName in $current) {
             $refreshBangs.Add("[!Refresh `"$skinName\Folders\$folderName`"]")
+            $refreshBangs.Add("[!Refresh `"$skinName\Popups\$folderName`"][!Hide `"$skinName\Popups\$folderName`"]")
         }
         Invoke-RainmeterBangs $refreshBangs.ToArray()
     }

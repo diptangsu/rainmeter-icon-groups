@@ -45,7 +45,9 @@ if (!(Test-Path $DefaultAppIcon)) {
     } catch {}
 }
 $FolderRoot = Join-Path $Root "Folders"
+$PopupRoot = Join-Path $Root "Popups"
 $FolderTemplate = Join-Path $Resource "FolderTemplate.inc"
+$PopupTemplate = Join-Path $Resource "PopupTemplate.inc"
 $RainmeterExe = Join-Path $env:ProgramFiles "Rainmeter\Rainmeter.exe"
 if (!(Test-Path $RainmeterExe)) {
     $RainmeterExe = Join-Path ${env:ProgramFiles(x86)} "Rainmeter\Rainmeter.exe"
@@ -109,8 +111,8 @@ switch ($Action) {
             if ($LaunchIfValid) {
                 try { Start-Process -FilePath ([string]$app.path) } catch {}
                 $sync = Write-Launcher $data
-                if ($sync.Changed.Length -gt 0) {
-                    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+                if ($sync.Changed.Length -gt 0 -or $sync.ChangedPopups.Length -gt 0 -or $sync.CreatedPopups.Length -gt 0) {
+                    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
                 }
             }
             exit 0
@@ -130,8 +132,8 @@ switch ($Action) {
 
         # Always sync Folder.ini so newly broken shortcuts immediately show the red missing badge on desktop
         $sync = Write-Launcher $data
-        if ($sync.Changed.Length -gt 0 -or $sync.Created.Length -gt 0 -or $sync.Removed.Length -gt 0) {
-            Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+        if ($sync.Changed.Length -gt 0 -or $sync.Created.Length -gt 0 -or $sync.Removed.Length -gt 0 -or $sync.ChangedPopups.Length -gt 0 -or $sync.CreatedPopups.Length -gt 0) {
+            Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
         }
         exit 0
     }
@@ -258,7 +260,7 @@ switch ($Action) {
         $data.animation = $AnimStyle
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
         exit 0
     }
     "SetFolderStyle" {
@@ -266,7 +268,7 @@ switch ($Action) {
         else { $data | Add-Member -NotePropertyName "folderStyle" -NotePropertyValue $FolderStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
         exit 0
     }
     "SetHoverStyle" {
@@ -274,7 +276,7 @@ switch ($Action) {
         else { $data | Add-Member -NotePropertyName "hoverStyle" -NotePropertyValue $HoverStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
         exit 0
     }
     "SetSelectionStyle" {
@@ -282,7 +284,7 @@ switch ($Action) {
         else { $data | Add-Member -NotePropertyName "selectionStyle" -NotePropertyValue $SelectionStyle -Force }
         Save-Data $data
         $sync = Write-Launcher $data
-        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed
+        Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
         exit 0
     }
     "ReorderShortcut" {
@@ -309,7 +311,7 @@ switch ($Action) {
                 $folder.shortcuts = $list.ToArray()
                 Save-Data $data
                 $sync = Write-Launcher $data
-                Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+                Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
             }
         }
         exit 0
@@ -335,11 +337,12 @@ switch ($Action) {
             $hideBangs = New-Object System.Collections.Generic.List[string]
             foreach ($fn in $allNames) {
                 $hideBangs.Add("[!Hide `"$skinName\Folders\$fn`"]")
+                $hideBangs.Add("[!Hide `"$skinName\Popups\$fn`"]")
             }
             Invoke-RainmeterBangs $hideBangs.ToArray() -Wait
         }
 
-        Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $gridPositions
+        Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $gridPositions -CreatedPopups $sync.CreatedPopups
 
         if (!$isHidden -and $allNames.Length -gt 0) {
             $moveBangs = New-Object System.Collections.Generic.List[string]
@@ -377,7 +380,7 @@ switch ($Action) {
 Save-Data $data
 $sync = Write-Launcher $data
 if ($Action -eq "Initialize") {
-    Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+    Refresh-Skin $data -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions -CreatedPopups $sync.CreatedPopups
 } else {
-    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions
+    Refresh-Skin $data -TargetFolders $sync.Changed -RemovedFolders $sync.Removed -CreatedFolders $sync.Created -CreatedPositions $sync.CreatedPositions -TargetPopups $sync.ChangedPopups -CreatedPopups $sync.CreatedPopups
 }

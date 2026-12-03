@@ -1,15 +1,15 @@
+-- FolderPopup.lua - Dedicated companion Popup skin controller
+-- Runs inside Popups\<Folder>\Popup.ini so the desktop Folder.ini icon never resizes, moves, or redraws.
+
 local OPEN_DURATION = 0.16
 local CLOSE_DURATION = 0.12
 local HOVER_IN_DURATION = 0.09
 local HOVER_OUT_DURATION = 0.13
+local PARENT_UNFOCUS_GRACE = 0.05
+local POPUP_UNFOCUS_REOPEN_COOLDOWN = 0.35
 
--- Visible closed-folder geometry inside FolderTemplate.inc (skin-local pixels)
 local ICON_CENTER_X = 56
 local ICON_CENTER_Y = 48
-local ICON_RIGHT_EDGE = 86
-local ICON_TOP_GAP_Y = 8
-local DEFAULT_PANEL_X = 18
-local DEFAULT_PANEL_Y = 104
 local GLOW_PAD_L = 12
 local GLOW_PAD_R = 15
 local GLOW_PAD_T = 12
@@ -24,6 +24,29 @@ local HOVER_METERS = {
     CornerBrackets  = 'HoverBrackets'
 }
 
+local SELECTION_METERS = {
+    Default      = 'SelectionHighlight',
+    ElevatedTile = 'SelElevated',
+    FocusedFrame = 'SelIconFrame',
+    FocusDim     = 'SelFocusGlow',
+    DoubleNeon   = 'SelDoubleNeon',
+    FinderPill   = 'SelFinderPill'
+}
+
+local floor = math.floor
+local ceil = math.ceil
+local min = math.min
+local max = math.max
+local abs = math.abs
+local clock = os.clock
+local concat = table.concat
+
+local function BangNoReenter(bangStr)
+    inSyncBang = true
+    SKIN:Bang(bangStr)
+    inSyncBang = false
+end
+
 local function GetHoverStyle()
     local s = SKIN:GetVariable('HoverStyle')
     if not s or s == '' then return 'Default' end
@@ -35,15 +58,6 @@ end
 local function GetActiveHoverMeter(style)
     return HOVER_METERS[style or GetHoverStyle()] or 'HoverHighlight'
 end
-
-local SELECTION_METERS = {
-    Default      = 'SelectionHighlight',
-    ElevatedTile = 'SelElevated',
-    FocusedFrame = 'SelIconFrame',
-    FocusDim     = 'SelFocusGlow',
-    DoubleNeon   = 'SelDoubleNeon',
-    FinderPill   = 'SelFinderPill'
-}
 
 local function GetSelectionStyle()
     local s = SKIN:GetVariable('SelectionStyle')
@@ -57,13 +71,11 @@ local function GetActiveSelectionMeter(style)
     return SELECTION_METERS[style or GetSelectionStyle()] or 'SelectionHighlight'
 end
 
-local floor = math.floor
-local ceil = math.ceil
-local min = math.min
-local max = math.max
-local abs = math.abs
-local clock = os.clock
-local concat = table.concat
+local function GetFolderConfig()
+    local cfg = SKIN:GetVariable('FolderConfig')
+    if cfg and cfg ~= '' then return cfg end
+    return ''
+end
 
 local function LoadMonitorMetrics()
     local resPath = SKIN:GetVariable('@')
@@ -75,59 +87,21 @@ local function LoadMonitorMetrics()
     return nil
 end
 
-local function GetShiftGuardPath()
-    local resPath = SKIN:GetVariable('@')
-    local fid = (SKIN:GetVariable('FolderID') or ''):gsub('[^%w_%-]', '')
-    if not resPath or resPath == '' or fid == '' then return nil end
-    return resPath .. 'ShiftGuard_' .. fid .. '.tmp'
-end
-
-local function WriteShiftGuard(x, y)
-    local p = GetShiftGuardPath()
-    if not p or x == nil or y == nil then return end
-    local f = io.open(p, 'w')
-    if f then
-        f:write(tostring(x) .. ',' .. tostring(y))
-        f:close()
-    end
-end
-
-local function ClearShiftGuard()
-    local p = GetShiftGuardPath()
-    if p then pcall(os.remove, p) end
-end
-
-local function ConsumeShiftGuard()
-    local p = GetShiftGuardPath()
-    if not p then return nil, nil end
-    local f = io.open(p, 'r')
-    if not f then return nil, nil end
-    local raw = f:read('*a') or ''
-    f:close()
-    pcall(os.remove, p)
-    local gx, gy = raw:match('^%s*(-?%d+)%s*,%s*(-?%d+)%s*$')
-    if gx and gy then
-        return tonumber(gx), tonumber(gy)
-    end
-    return nil, nil
-end
-
-local function GetFolderMetrics(fsOverride)
-    local fs = tonumber(fsOverride) or tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
+local function GetFolderMetrics(fsOverride, lblModeOverride)
+    local fs = tonumber(fsOverride) or 1.0
     if fs < 0.5 then fs = 0.5 elseif fs > 2.0 then fs = 2.0 end
     local centerX = max(42, floor(56 * fs + 0.5))
     local sq = floor(48 * fs + 0.5)
     local halfSq = floor(24 * fs + 0.5)
     local iconX = centerX - halfSq
     local iconY = max(14, floor(18 * fs + 0.5))
-    local iconCenterY = iconY + halfSq
     local labelGap = max(5, floor(6 * fs + 0.5))
     local labelH = max(24, floor(32 * fs + 0.5))
     local labelBottom = iconY + sq + labelGap + labelH
     local centerY = iconY + floor((sq + labelH) * 0.375 + 0.5)
     local rightEdge = iconX + sq + floor(6 * fs + 0.5)
     local topGapY = max(4, iconY - floor(10 * fs + 0.5))
-    local lblMode = (SKIN:GetVariable('FolderLabelMode') or 'Always'):gsub('%s+', '')
+    local lblMode = tostring(lblModeOverride or 'Always'):gsub('%s+', '')
     local defaultPanelX = max(18, iconX - floor(14 * fs + 0.5))
     local defaultPanelY = (lblMode == 'Hidden') and (iconY + sq + max(6, floor(8 * fs + 0.5))) or (labelBottom + 4)
     return {
@@ -135,7 +109,6 @@ local function GetFolderMetrics(fsOverride)
         sq = sq,
         iconX = iconX,
         iconY = iconY,
-        iconCenterY = iconCenterY,
         centerX = centerX,
         centerY = centerY,
         rightEdge = rightEdge,
@@ -146,6 +119,7 @@ local function GetFolderMetrics(fsOverride)
 end
 
 function Initialize()
+    inSyncBang = false
     isOpen = false
     animState = "idle"
     animStartTime = 0
@@ -155,6 +129,12 @@ function Initialize()
     openUp = false
     selectedIdx = -1
     focusDimmed = false
+
+    popupHasFocus = false
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
+    lastPopupUnfocusTime = -10
+    lastFolderLabelMode = 'Always'
 
     hoveredIdx = -1
     liftedIdx = -1
@@ -166,44 +146,17 @@ function Initialize()
     hoverStartAlpha = 0
     lastHoverAlpha = -1
 
-    savedOrigX = nil
-    savedOrigY = nil
-    didMove = false
-    pendingRestore = false
-
-    -- Ensure size scale variables exist even on skins refreshed before Folder.ini is regenerated
-    local initSizeBangs = ''
-    local fsVar = SKIN:GetVariable('FolderSizeScale')
     local psVar = SKIN:GetVariable('PopupSizeScale')
-    if not fsVar or fsVar == '' then
-        initSizeBangs = initSizeBangs .. '[!SetVariable FolderSizeScale 1]'
-    end
-    if not psVar or psVar == '' then
-        initSizeBangs = initSizeBangs .. '[!SetVariable PopupSizeScale 1]'
-    end
-    local rectVar = SKIN:GetVariable('ShowShapeRect')
-    if not rectVar or rectVar == '' then
-        initSizeBangs = initSizeBangs ..
-            '[!SetVariable ShowShapeRect 1]' ..
-            '[!SetVariable ShowShapeCircle 0]' ..
-            '[!SetVariable ShowShapeStar 0]' ..
-            '[!SetVariable ShowShapeHeart 0]' ..
-            '[!SetVariable ShowShapeHexagon 0]' ..
-            '[!SetVariable ShowShapeShield 0]' ..
-            '[!SetVariable PreviewOffX 6][!SetVariable PreviewOffY 6][!SetVariable PreviewStep 20][!SetVariable PreviewSize 16]' ..
-            '[!SetVariable CustomIconSize 32][!SetVariable CustomIconOffY 0]'
-    end
-
     cachedPopupScale = tonumber(psVar) or 1.0
     if cachedPopupScale < 0.5 then cachedPopupScale = 0.5 elseif cachedPopupScale > 2.0 then cachedPopupScale = 2.0 end
 
-    local fm = GetFolderMetrics()
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
     cachedPanelW = tonumber(SKIN:GetVariable('PanelWidth')) or 448
     basePanelH = tonumber(SKIN:GetVariable('PanelHeight')) or 146
     cachedPanelH = basePanelH
-    cachedPanelX = fm.defaultPanelX
-    cachedPanelY = fm.defaultPanelY
+    cachedPanelX = GLOW_PAD_L
+    cachedPanelY = GLOW_PAD_T
+    showGlowDuringAnim = false
 
     currentPage = 0
     totalPages = 1
@@ -211,13 +164,11 @@ function Initialize()
     itemsPerPage = 9999
     isPaginated = false
 
-    -- Precomputed skin-local monitor clamp bounds for the active popup animation
     cachedMinLocalX = GLOW_PAD_L
     cachedMaxLocalRight = 99999
     cachedMinLocalY = GLOW_PAD_T
     cachedMaxLocalBottom = 99999
 
-    -- Cache static grid layout metrics once per skin load/refresh
     cachedCols = tonumber(SKIN:GetVariable('GridCols')) or 4
     local gridPagVar = tonumber(SKIN:GetVariable('GridPagination'))
     cachedPaginationEnabled = (gridPagVar == nil) or (gridPagVar ~= 0)
@@ -259,187 +210,16 @@ function Initialize()
         cachedAppIds[k] = SKIN:GetVariable('AppId_' .. k) or ''
     end
 
-    -- Load Windows per-monitor DPI metadata snapshot (if generated by FolderManager.ps1)
     monitorMetrics = LoadMonitorMetrics()
+    cachedMonitors = nil
 
-    lastScale = -1
     lastAlpha = -1
-    lastShiftX = -9999
-    lastShiftY = -9999
     lastMatrix = ""
 
-    sizeAnchorCX = nil
-    sizeAnchorCY = nil
-    lastAnchoredSkinX = nil
-    lastAnchoredSkinY = nil
-    folderHoverActive = false
-    folderLeaveDeadline = 0
-
-    local initLblMode = (SKIN:GetVariable('FolderLabelMode') or 'Always'):gsub('%s+', '')
-    if initLblMode ~= 'Hover' and initLblMode ~= 'Hidden' then initLblMode = 'Always' end
-    if initLblMode == 'Always' then
-        labelAlpha = 1
-        labelTarget = 1
-        lastLabelAlpha = 255
-        initSizeBangs = initSizeBangs ..
-            '[!SetVariable FolderLabelMode "Always"]' ..
-            '[!SetVariable FolderLabelHidden 0]' ..
-            '[!SetVariable FolderLabelAlpha 255]' ..
-            '[!SetOption FolderLabel MouseActionCursorName "HAND"]' ..
-            '[!ShowMeter FolderLabel]'
-    elseif initLblMode == 'Hover' then
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        -- Keep Hidden=0 with 0 alpha in Hover mode so skin width never shifts on hover (even on right edge)
-        initSizeBangs = initSizeBangs ..
-            '[!SetVariable FolderLabelMode "Hover"]' ..
-            '[!SetVariable FolderLabelHidden 0]' ..
-            '[!SetVariable FolderLabelAlpha 0]' ..
-            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
-            '[!ShowMeter FolderLabel]'
-    else
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        initSizeBangs = initSizeBangs ..
-            '[!SetVariable FolderLabelMode "Hidden"]' ..
-            '[!SetVariable FolderLabelHidden 1]' ..
-            '[!SetVariable FolderLabelAlpha 0]' ..
-            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
-            '[!HideMeter FolderLabel]'
-    end
-    labelStartTime = 0
-    labelStartAlpha = labelAlpha
-
-    local guardX, guardY = ConsumeShiftGuard()
-    local guardPre = ''
-    local guardMove = ''
-    if guardX ~= nil and guardY ~= nil then
-        savedOrigX = guardX
-        savedOrigY = guardY
-        guardPre = '[!SetTransparency 0]'
-        guardMove = '[!KeepOnScreen 0][!Move ' .. guardX .. ' ' .. guardY .. ']'
-    end
-
-    local initTail = ''
-    if initSizeBangs ~= '' then
-        initTail = initSizeBangs .. '[!UpdateMeter *][!Redraw]'
-    elseif guardMove ~= '' then
-        initTail = '[!UpdateMeter *][!Redraw]'
-    end
-
-    SKIN:Bang(
-        guardPre ..
-        '[!KeepOnScreen 0][!Draggable 1][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
-        initTail ..
-        guardMove ..
-        '[!SetTransparency 255]'
+    BangNoReenter(
+        '[!Hide][!KeepOnScreen 0][!Draggable 0]' ..
+        '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]'
     )
-end
-
-local function GetFolderLabelMode()
-    local m = (SKIN:GetVariable('FolderLabelMode') or 'Always'):gsub('%s+', '')
-    if m ~= 'Hover' and m ~= 'Hidden' then return 'Always' end
-    return m
-end
-
-function ApplyLabelMode(mode)
-    mode = tostring(mode or 'Always'):gsub('%s+', '')
-    if mode ~= 'Hover' and mode ~= 'Hidden' then mode = 'Always' end
-    folderHoverActive = false
-    folderLeaveDeadline = 0
-
-    local curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-    local curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
-    local pinBang = (not isOpen and curX ~= nil and curY ~= nil) and ('[!KeepOnScreen 0][!Move ' .. curX .. ' ' .. curY .. ']') or ''
-
-    if mode == 'Always' then
-        labelAlpha = 1
-        labelTarget = 1
-        lastLabelAlpha = 255
-        SKIN:Bang(
-            '[!SetVariable FolderLabelMode "Always"]' ..
-            '[!SetVariable FolderLabelHidden 0]' ..
-            '[!SetVariable FolderLabelAlpha 255]' ..
-            '[!SetOption FolderLabel MouseActionCursorName "HAND"]' ..
-            '[!ShowMeter FolderLabel][!UpdateMeter FolderLabel]' ..
-            pinBang .. '[!Redraw]'
-        )
-    elseif mode == 'Hover' then
-        local aVal = isOpen and 1 or 0
-        local a255 = isOpen and 255 or 0
-        labelAlpha = aVal
-        labelTarget = aVal
-        lastLabelAlpha = a255
-        SKIN:Bang(
-            '[!SetVariable FolderLabelMode "Hover"]' ..
-            '[!SetVariable FolderLabelHidden 0]' ..
-            '[!SetVariable FolderLabelAlpha ' .. a255 .. ']' ..
-            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
-            '[!ShowMeter FolderLabel][!UpdateMeter FolderLabel]' ..
-            pinBang .. '[!Redraw]'
-        )
-    else
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        SKIN:Bang(
-            '[!SetVariable FolderLabelMode "Hidden"]' ..
-            '[!SetVariable FolderLabelHidden 1]' ..
-            '[!SetVariable FolderLabelAlpha 0]' ..
-            '[!SetOption FolderLabel MouseActionCursorName "DEFAULT"]' ..
-            '[!HideMeter FolderLabel][!UpdateMeter FolderLabel]' ..
-            pinBang .. '[!Redraw]'
-        )
-    end
-end
-
-function FolderMouseOver()
-    folderHoverActive = true
-    folderLeaveDeadline = 0
-    if isOpen or animState ~= "idle" then return end
-    if GetFolderLabelMode() ~= 'Hover' then return end
-    if labelTarget == 1 and labelAlpha == 1 then return end
-    labelTarget = 1
-    labelStartAlpha = labelAlpha or 0
-    labelStartTime = clock()
-    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
-end
-
-function FolderMouseLeave()
-    if GetFolderLabelMode() ~= 'Hover' then
-        folderHoverActive = false
-        folderLeaveDeadline = 0
-        return
-    end
-    -- Short debounce bridges MouseLeave->MouseOver when moving between FolderIcon and 2x2 FolderPreview meters
-    folderLeaveDeadline = clock() + 0.05
-    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
-end
-
-function SkinMouseLeave()
-    folderHoverActive = false
-    folderLeaveDeadline = 0
-    if GetFolderLabelMode() ~= 'Hover' then return end
-    if isOpen then
-        return
-    end
-    if labelTarget == 0 and labelAlpha == 0 then return end
-    labelTarget = 0
-    labelStartAlpha = labelAlpha or 0
-    labelStartTime = clock()
-    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
-end
-
-function TogglePanel()
-    folderHoverActive = true
-    folderLeaveDeadline = 0
-    if isOpen and animState ~= "closing" then
-        ClosePanel(true)
-    else
-        OpenPanel()
-    end
 end
 
 local function RunVerifyShortcut(idx, launchIfValid)
@@ -452,10 +232,6 @@ local function RunVerifyShortcut(idx, launchIfValid)
     local scriptPath = resPath .. 'Scripts\\FolderManager.ps1'
     local extra = launchIfValid and ' "-LaunchIfValid"' or ''
     SKIN:Bang('["powershell.exe" "-NoProfile" "-ExecutionPolicy" "Bypass" "-WindowStyle" "Hidden" "-File" "' .. scriptPath .. '" "-Action" "VerifyShortcut" "-FolderId" "' .. folderId .. '" "-ShortcutId" "' .. appId .. '"' .. extra .. ']')
-end
-
-function OnAppLaunched(idx)
-    ClosePanel()
 end
 
 function LaunchMissingApp(idx)
@@ -613,7 +389,6 @@ function RestoreIcon(idx)
             '[!UpdateMeter ' .. bName .. ']'
     end
 
-    -- Use #*Var*# so Rainmeter keeps literal #PanelX#/#PanelY# while TransformationMatrix handles scaling
     SKIN:Bang(
         '[!SetOption ' .. iconName .. ' X "(#*PanelX*# + ' .. relIconX .. ')"]' ..
         '[!SetOption ' .. iconName .. ' Y "(#*PanelY*# + ' .. relIconY .. ')"]' ..
@@ -629,7 +404,7 @@ end
 
 local function BuildIconLiftBang(idx, liftPx)
     if idx == nil or idx < 0 or idx == selectedIdx then return '' end
-    local col, row = GetLocalCell(idx)
+    local _, row = GetLocalCell(idx)
     local baseIconY = cachedPadY + (row * cachedCellH)
     local iconName = 'AppIcon_' .. idx
     local badgeBang = ''
@@ -650,13 +425,24 @@ local function ClearLiftedIcon()
     end
 end
 
-function ResetHover()
-    ClearLiftedIcon()
-    hoveredIdx = -1
-    hoverAlpha = 0
-    hoverTarget = 0
-    lastHoverAlpha = 0
-    SKIN:Bang('[!SetVariable HoverAlpha 0][!HideMeterGroup HoverMeters][!UpdateMeterGroup HoverMeters]')
+local function BuildRestoreFocusDimBang()
+    if not focusDimmed then return '' end
+    focusDimmed = false
+    if not cachedAppCount or cachedAppCount <= 0 then return '' end
+    local parts = {}
+    for k = 0, cachedAppCount - 1 do
+        local iName = 'AppIcon_' .. k
+        local lName = 'AppLabel_' .. k
+        local isMiss = (cachedAppMissing and cachedAppMissing[k])
+        local imgA = isMiss and '(Round(110 * #*AnimAlpha*# / 255))' or '#*AnimAlpha*#'
+        local lblCol = isMiss and '255,152,152,#*AnimAlpha*#' or '240,244,252,#*AnimAlpha*#'
+        parts[#parts + 1] =
+            '[!SetOption ' .. iName .. ' ImageAlpha "' .. imgA .. '"]' ..
+            '[!SetOption ' .. lName .. ' FontColor "' .. lblCol .. '"]' ..
+            '[!SetOption ' .. lName .. ' FontEffectColor "0,0,0,(Round(115 * #*AnimAlpha*# / 255))"]' ..
+            '[!UpdateMeter ' .. iName .. '][!UpdateMeter ' .. lName .. ']'
+    end
+    return concat(parts)
 end
 
 function HoverApp(idx)
@@ -693,7 +479,6 @@ function HoverApp(idx)
         end
         if style == 'IconLift' and hoveredIdx ~= idx then
             hoverAlpha = 0.2
-            lastHoverAlpha = -1
             liftedIdx = idx
             lastLiftPx = 0
         elseif style == 'IconLift' then
@@ -701,8 +486,14 @@ function HoverApp(idx)
         end
         hoveredIdx = idx
         activeHoverMeter = meterName
+        local alphaVarBang = ''
+        if hoverAlpha ~= lastHoverAlpha then
+            lastHoverAlpha = hoverAlpha
+            alphaVarBang = '[!SetVariable HoverAlpha ' .. hoverAlpha .. ']'
+        end
         bangs[#bangs + 1] =
             '[!HideMeterGroup HoverMeters]' ..
+            alphaVarBang ..
             '[!SetVariable HoverX ' .. relBoxX .. ']' ..
             '[!SetVariable HoverY ' .. relBoxY .. ']' ..
             '[!SetVariable HoverW ' .. hoverW .. ']' ..
@@ -720,7 +511,7 @@ function HoverApp(idx)
     hoverStartAlpha = hoverAlpha
     hoverStartTime = clock()
     bangs[#bangs + 1] = '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]'
-    SKIN:Bang(concat(bangs))
+    BangNoReenter(concat(bangs))
 end
 
 function UnhoverApp(idx)
@@ -730,32 +521,14 @@ function UnhoverApp(idx)
     hoverTarget = 0
     hoverStartAlpha = hoverAlpha
     hoverStartTime = clock()
-    SKIN:Bang('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
-end
-
-local function BuildRestoreFocusDimBang()
-    if not focusDimmed then return '' end
-    focusDimmed = false
-    if not cachedAppCount or cachedAppCount <= 0 then return '' end
-    local parts = {}
-    for k = 0, cachedAppCount - 1 do
-        local iName = 'AppIcon_' .. k
-        local lName = 'AppLabel_' .. k
-        local isMiss = (cachedAppMissing and cachedAppMissing[k])
-        local imgA = isMiss and '(Round(110 * #*AnimAlpha*# / 255))' or '#*AnimAlpha*#'
-        local lblCol = isMiss and '255,152,152,#*AnimAlpha*#' or '240,244,252,#*AnimAlpha*#'
-        parts[#parts + 1] =
-            '[!SetOption ' .. iName .. ' ImageAlpha "' .. imgA .. '"]' ..
-            '[!SetOption ' .. lName .. ' FontColor "' .. lblCol .. '"]' ..
-            '[!SetOption ' .. lName .. ' FontEffectColor "0,0,0,(Round(115 * #*AnimAlpha*# / 255))"]' ..
-            '[!UpdateMeter ' .. iName .. '][!UpdateMeter ' .. lName .. ']'
-    end
-    return concat(parts)
+    BangNoReenter('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
 end
 
 local function SwitchPage(targetPage)
     if not isOpen or animState ~= "idle" or totalPages <= 1 then return end
     if targetPage < 0 or targetPage >= totalPages or targetPage == currentPage then return end
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
 
     if selectedIdx >= 0 then
         RestoreIcon(selectedIdx)
@@ -788,6 +561,8 @@ end
 
 function SelectApp(idx)
     if not isOpen or animState ~= "idle" then return end
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
     idx = tonumber(idx) or -1
     if idx < 0 or not IsIdxOnCurrentPage(idx) then
         ClearSelection()
@@ -892,7 +667,7 @@ function SelectApp(idx)
         hoverAlpha = 0
         hoverTarget = 0
         lastHoverAlpha = 0
-        bangs[#bangs + 1] = '[!SetVariable HoverAlpha 0][!HideMeterGroup HoverMeters][!UpdateMeterGroup HoverMeters]'
+        bangs[#bangs + 1] = '[!SetVariable HoverAlpha 0][!HideMeterGroup HoverMeters]'
     end
 
     if selStyle == 'FocusDim' and cachedAppCount and cachedAppCount > 0 then
@@ -965,12 +740,14 @@ function SelectApp(idx)
 end
 
 function ClearSelection()
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
     if selectedIdx >= 0 then
         RestoreIcon(selectedIdx)
         selectedIdx = -1
     end
     local restoreDim = BuildRestoreFocusDimBang()
-    SKIN:Bang(restoreDim .. '[!HideMeterGroup SelectionMeters][!UpdateMeterGroup SelectionMeters][!Redraw]')
+    SKIN:Bang(restoreDim .. '[!HideMeterGroup SelectionMeters][!Redraw]')
 end
 
 function ApplyAnimFrame(p, skipRedraw)
@@ -1028,11 +805,9 @@ function ApplyAnimFrame(p, skipRedraw)
         alpha = (p >= 0.5) and 255 or 0
     end
 
-    -- Clamp alpha and round scale to 3 decimals to avoid micro-updates
     if alpha < 0 then alpha = 0 elseif alpha > 255 then alpha = 255 end
     scale = floor(scale * 1000 + 0.5) / 1000
 
-    -- Clamp every animation frame strictly inside both skin origin (>= 2) and active monitor work-area
     local curW = cachedPanelW * scale
     local curH = cachedPanelH * scale
     local leftX = cachedPanelX + shiftX
@@ -1054,7 +829,6 @@ function ApplyAnimFrame(p, skipRedraw)
     end
     shiftY = floor(topY - cachedPanelY)
 
-    -- Shared 2D affine matrix around (cachedPanelX, cachedPanelY) for icons & text meters
     local tx = floor((cachedPanelX * (1 - scale) + shiftX) * 100 + 0.5) / 100
     local ty = floor((cachedPanelY * (1 - scale) + shiftY) * 100 + 0.5) / 100
     if abs(tx) < 0.005 then tx = 0 end
@@ -1062,21 +836,9 @@ function ApplyAnimFrame(p, skipRedraw)
     local matrix = scale .. ';0;0;' .. scale .. ';' .. tx .. ';' .. ty
 
     local bangs = {}
-    if scale ~= lastScale then
-        lastScale = scale
-        bangs[#bangs + 1] = '[!SetVariable AnimScale ' .. scale .. ']'
-    end
     if alpha ~= lastAlpha then
         lastAlpha = alpha
         bangs[#bangs + 1] = '[!SetVariable AnimAlpha ' .. alpha .. ']'
-    end
-    if shiftX ~= lastShiftX then
-        lastShiftX = shiftX
-        bangs[#bangs + 1] = '[!SetVariable AnimShiftX ' .. shiftX .. ']'
-    end
-    if shiftY ~= lastShiftY then
-        lastShiftY = shiftY
-        bangs[#bangs + 1] = '[!SetVariable AnimShiftY ' .. shiftY .. ']'
     end
     if matrix ~= lastMatrix then
         lastMatrix = matrix
@@ -1087,30 +849,26 @@ function ApplyAnimFrame(p, skipRedraw)
         if skipRedraw then
             return concat(bangs)
         end
-        if totalPages > 1 then
-            bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PagerMeters][!Redraw]'
-        else
-            bangs[#bangs + 1] = '[!UpdateMeterGroup PanelContent][!Redraw]'
-        end
+        local glowUpdate = showGlowDuringAnim and '[!UpdateMeter PanelGlow]' or ''
+        local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
+        bangs[#bangs + 1] = glowUpdate .. '[!UpdateMeterGroup PanelContent]' .. pagerUpdate .. '[!Redraw]'
         SKIN:Bang(concat(bangs))
     end
     return ''
 end
 
 function Update()
-    -- Debounced leave check for desktop folder hover state (stays accurate while open or animating)
-    if folderLeaveDeadline and folderLeaveDeadline > 0 then
-        if GetFolderLabelMode() ~= 'Hover' then
-            folderLeaveDeadline = 0
-            folderHoverActive = false
-        elseif clock() >= folderLeaveDeadline then
-            folderLeaveDeadline = 0
-            folderHoverActive = false
-            if not isOpen and animState == "idle" and (labelTarget ~= 0 or labelAlpha ~= 0) then
-                labelTarget = 0
-                labelStartAlpha = labelAlpha or 0
-                labelStartTime = clock()
-            end
+    if inSyncBang then return end
+
+    if pendingUnfocusClose then
+        if not isOpen or animState == "closing" or popupHasFocus then
+            pendingUnfocusClose = false
+            unfocusDeadline = 0
+        elseif clock() >= unfocusDeadline then
+            pendingUnfocusClose = false
+            unfocusDeadline = 0
+            ClosePanel()
+            return
         end
     end
 
@@ -1124,10 +882,11 @@ function Update()
                 local finalAnimBang = ApplyAnimFrame(1, true) or ''
                 local hitBang = BuildShowCurrentHitboxesBang()
                 local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
-                local nextDiv = (folderLeaveDeadline and folderLeaveDeadline > 0) and 1 or -1
-                SKIN:Bang(
+                local nextDiv = pendingUnfocusClose and 1 or -1
+                BangNoReenter(
                     finalAnimBang ..
                     hitBang ..
+                    '[!ShowMeter PanelGlow][!UpdateMeter PanelGlow]' ..
                     '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes]' .. pagerUpdate ..
                     '[!SetOption MeasureToggle UpdateDivider ' .. nextDiv .. '][!UpdateMeasure MeasureToggle][!Redraw]'
                 )
@@ -1149,12 +908,8 @@ function Update()
         return
     end
 
-    -- Smooth hover fades when panel is idle (shortcut hover + desktop folder hover label)
     local hoverBusy = (hoverAlpha ~= hoverTarget)
-    local labelBusy = (not isOpen and labelAlpha ~= labelTarget and GetFolderLabelMode() == 'Hover')
-    local leavePending = (folderLeaveDeadline ~= nil and folderLeaveDeadline > 0)
-
-    if hoverBusy or labelBusy or leavePending then
+    if hoverBusy or pendingUnfocusClose then
         local bangs = {}
         local needRedraw = false
 
@@ -1205,32 +960,7 @@ function Update()
             end
         end
 
-        if labelBusy then
-            local lElapsed = clock() - labelStartTime
-            local lNext = labelTarget
-            if labelTarget > labelStartAlpha then
-                local t = min(1, lElapsed / HOVER_IN_DURATION)
-                local inv = 1 - t
-                lNext = labelStartAlpha + (1 - labelStartAlpha) * (1 - inv * inv)
-            else
-                local t = min(1, lElapsed / HOVER_OUT_DURATION)
-                lNext = labelStartAlpha * (1 - t)
-            end
-
-            labelAlpha = floor(lNext * 1000 + 0.5) / 1000
-            if abs(labelAlpha - labelTarget) < 0.01 then
-                labelAlpha = labelTarget
-            end
-
-            local a255 = floor(255 * labelAlpha + 0.5)
-            if a255 ~= lastLabelAlpha then
-                lastLabelAlpha = a255
-                bangs[#bangs + 1] = '[!SetVariable FolderLabelAlpha ' .. a255 .. '][!UpdateMeter FolderLabel]'
-                needRedraw = true
-            end
-        end
-
-        if hoverAlpha == hoverTarget and (isOpen or labelAlpha == labelTarget or GetFolderLabelMode() ~= 'Hover') and (not folderLeaveDeadline or folderLeaveDeadline <= 0) then
+        if hoverAlpha == hoverTarget and not pendingUnfocusClose then
             bangs[#bangs + 1] = '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]'
         end
 
@@ -1239,10 +969,10 @@ function Update()
         end
 
         if #bangs > 0 then
-            SKIN:Bang(concat(bangs))
+            BangNoReenter(concat(bangs))
         end
     else
-        SKIN:Bang('[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]')
+        BangNoReenter('[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]')
     end
 end
 
@@ -1313,7 +1043,6 @@ local function EnumerateRainmeterMonitors()
         primaryRm.isPrimary = true
     end
 
-    -- Enrich each live Rainmeter monitor with true per-monitor DPI scaling from MonitorMetrics.lua
     local mm = monitorMetrics
     if mm and type(mm.monitors) == 'table' and #mm.monitors == #list then
         local physMons = mm.monitors
@@ -1326,23 +1055,15 @@ local function EnumerateRainmeterMonitors()
         local primaryDpi = (mm.primaryDpi and mm.primaryDpi > 0) and mm.primaryDpi or (primaryPhys.dpi or 96)
         local awareness = mm.rainmeterDpiAwareness
         if awareness == nil or awareness < 0 then
-            -- Infer Rainmeter's active DPI awareness from primary monitor ratio
             if primaryPhys.sw and primaryPhys.sw > 0 then
                 local pRatio = primaryRm.sw / primaryPhys.sw
-                if primaryDpi > 96 and abs(pRatio - (96 / primaryDpi)) <= 0.04 then
-                    awareness = 0 -- DPI unaware
-                else
-                    awareness = 1 -- System DPI aware
-                end
+                awareness = (primaryDpi > 96 and abs(pRatio - (96 / primaryDpi)) <= 0.04) and 0 or 1
             else
                 awareness = 1
             end
         end
 
-        local usedPhys = {}
-        local matched = {}
-
-        -- Match primary monitor first
+        local usedPhys, matched = {}, {}
         for pIdx, pm in ipairs(physMons) do
             if pm == primaryPhys then
                 usedPhys[pIdx] = true
@@ -1351,11 +1072,9 @@ local function EnumerateRainmeterMonitors()
             end
         end
 
-        -- Match remaining monitors by exact geometry, aspect ratio, and relative screen quadrant
         for _, rm in ipairs(list) do
             if not matched[rm.idx] then
-                local bestIdx = nil
-                local bestScore = 1e18
+                local bestIdx, bestScore = nil, 1e18
                 local rmAspect = rm.sw / rm.sh
                 local rmDirX = Sign(rm.sx - primaryRm.sx)
                 local rmDirY = Sign(rm.sy - primaryRm.sy)
@@ -1366,8 +1085,7 @@ local function EnumerateRainmeterMonitors()
                         if rm.sx == pm.sx and rm.sy == pm.sy and rm.sw == pm.sw and rm.sh == pm.sh then
                             score = -1000
                         else
-                            local pmAspect = pm.sw / pm.sh
-                            score = abs(rmAspect - pmAspect) * 100
+                            score = abs(rmAspect - (pm.sw / pm.sh)) * 100
                             if Sign(pm.sx - primaryPhys.sx) ~= rmDirX then score = score + 50 end
                             if Sign(pm.sy - primaryPhys.sy) ~= rmDirY then score = score + 50 end
                             local rmRelX = (rm.sx - primaryRm.sx) / max(1, primaryRm.sw)
@@ -1375,7 +1093,6 @@ local function EnumerateRainmeterMonitors()
                             local rmRelY = (rm.sy - primaryRm.sy) / max(1, primaryRm.sh)
                             local pmRelY = (pm.sy - primaryPhys.sy) / max(1, primaryPhys.sh)
                             score = score + (abs(rmRelX - pmRelX) + abs(rmRelY - pmRelY)) * 10
-                            -- Prefer monitors whose width ratio matches a valid DPI scale ratio
                             local wRatio = rm.sw / pm.sw
                             local minRatioErr = min(
                                 abs(wRatio - 1.0),
@@ -1398,21 +1115,12 @@ local function EnumerateRainmeterMonitors()
             end
         end
 
-        -- Compute exact skin-pixel to Rainmeter-work-area coordinate scale per monitor:
-        --   effScale = dwmWindowScale * (rmScreenSize / physScreenSize)
         for _, rm in ipairs(list) do
             local pm = matched[rm.idx]
             if pm and pm.sw and pm.sh and pm.sw > 0 and pm.sh > 0 then
                 local monDpi = (pm.dpi and pm.dpi > 0) and pm.dpi or 96
                 rm.dpi = monDpi
-                local dwmScale = 1.0
-                if awareness == 0 then
-                    dwmScale = monDpi / 96.0
-                elseif awareness == 1 then
-                    dwmScale = monDpi / primaryDpi
-                else
-                    dwmScale = 1.0 -- Per-monitor DPI aware: no DWM bitmap scaling
-                end
+                local dwmScale = (awareness == 0) and (monDpi / 96.0) or ((awareness == 1) and (monDpi / primaryDpi) or 1.0)
                 rm.effScaleX = SnapScale(dwmScale * (rm.sw / pm.sw))
                 rm.effScaleY = SnapScale(dwmScale * (rm.sh / pm.sh))
             end
@@ -1429,7 +1137,6 @@ local function ResolveMonitorForFolder(origX, origY, monitors, fm)
     local iconCX = (fm and fm.centerX) or ICON_CENTER_X
     local iconCY = (fm and fm.centerY) or ICON_CENTER_Y
 
-    -- Pass 1: Strict half-open work-area containment of visible folder icon center
     for _, m in ipairs(monitors) do
         local ax = origX + (iconCX * m.effScaleX)
         local ay = origY + (iconCY * m.effScaleY)
@@ -1438,7 +1145,6 @@ local function ResolveMonitorForFolder(origX, origY, monitors, fm)
         end
     end
 
-    -- Pass 2: Strict half-open full screen-area containment (catches folders near/over taskbar)
     for _, m in ipairs(monitors) do
         local ax = origX + (iconCX * m.effScaleX)
         local ay = origY + (iconCY * m.effScaleY)
@@ -1447,16 +1153,13 @@ local function ResolveMonitorForFolder(origX, origY, monitors, fm)
         end
     end
 
-    -- Pass 3: Nearest monitor by squared Euclidean distance (never snaps to primary by accident)
-    local best = monitors[1]
-    local bestDistSq = 1e30
+    local best, bestDistSq = monitors[1], 1e30
     for _, m in ipairs(monitors) do
         local ax = origX + (iconCX * m.effScaleX)
         local ay = origY + (iconCY * m.effScaleY)
         local cx = min(max(ax, m.sx), m.sx + m.sw)
         local cy = min(max(ay, m.sy), m.sy + m.sh)
-        local dx = ax - cx
-        local dy = ay - cy
+        local dx, dy = ax - cx, ay - cy
         local distSq = (dx * dx) + (dy * dy)
         if distSq < bestDistSq then
             bestDistSq = distSq
@@ -1488,10 +1191,8 @@ local function GetSharedSeams(activeMon, monitors)
 end
 
 local function GetAnimationOverhang(style, panelW, panelH, isOpenLeft)
-    -- Base headroom for [PanelGlow] outer drop-shadow halo + [PanelBackground] Padding=2,2,2,2
     local overL, overR, overT, overB = GLOW_PAD_L, GLOW_PAD_R, GLOW_PAD_T, GLOW_PAD_B
     if style == 'ElasticBounce' then
-        -- Peak scale ~1.057x; expands rightward when openLeft=false, leftward when openLeft=true
         local extraW = ceil(panelW * 0.058)
         local extraH = ceil(panelH * 0.058)
         if isOpenLeft then
@@ -1504,7 +1205,6 @@ local function GetAnimationOverhang(style, panelW, panelH, isOpenLeft)
         overT = overT + extraH
         overB = overB + extraH
     elseif style == 'Settle' then
-        -- Starts at 1.06x centered -> 3% per side
         local extraW = ceil(panelW * 0.032)
         local extraH = ceil(panelH * 0.032)
         overL = overL + extraW
@@ -1512,109 +1212,83 @@ local function GetAnimationOverhang(style, panelW, panelH, isOpenLeft)
         overT = overT + extraH
         overB = overB + extraH
     elseif style == 'VerticalBounce' then
-        -- Peak vertical bounce overshoot ~4.2px + margin
         overT = overT + 8
         overB = overB + 8
     end
     return overL, overR, overT, overB
 end
 
-function SetFolderSizeScale(newScale)
-    local nextFs = tonumber(newScale)
-    if not nextFs then return end
-    if nextFs < 0.5 then nextFs = 0.5 elseif nextFs > 2.0 then nextFs = 2.0 end
-    nextFs = floor(nextFs * 100 + 0.5) / 100
-
-    local oldFs = tonumber(SKIN:GetVariable('FolderSizeScale')) or 1.0
-    if oldFs < 0.5 then oldFs = 0.5 elseif oldFs > 2.0 then oldFs = 2.0 end
-
-    -- Capture the true closed coordinate BEFORE closing an open/shifted popup
-    local curX, curY = nil, nil
-    if (isOpen or pendingRestore or didMove) and savedOrigX ~= nil and savedOrigY ~= nil then
-        curX, curY = savedOrigX, savedOrigY
-        sizeAnchorCX = nil
-        sizeAnchorCY = nil
-        lastAnchoredSkinX = nil
-        lastAnchoredSkinY = nil
-        ClosePanelInstant()
-    else
-        if isOpen or pendingRestore then
-            ClosePanelInstant()
+-- Exact transparent canvas padding so every frame of every animation fits without resizing the window
+local function GetCanvasPadding(style, panelW, panelH, isOpenLeft, isOpenUp)
+    local padL, padR, padT, padB = GetAnimationOverhang(style, panelW, panelH, isOpenLeft)
+    if style == 'ExpandCollapse' or style == 'ElasticBounce' then
+        if not isOpenUp then
+            padT = max(padT, GLOW_PAD_T + 24)
         end
-        curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-        curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
-    end
-
-    folderHoverActive = false
-    folderLeaveDeadline = 0
-    local lblBang = ''
-    if GetFolderLabelMode() == 'Hover' then
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        lblBang = '[!SetVariable FolderLabelAlpha 0]'
-    elseif GetFolderLabelMode() == 'Hidden' then
-        labelAlpha = 0
-        labelTarget = 0
-        lastLabelAlpha = 0
-        lblBang = '[!SetVariable FolderLabelHidden 1][!SetVariable FolderLabelAlpha 0][!HideMeter FolderLabel]'
-    end
-
-    local moveBang = ''
-    if curX ~= nil and curY ~= nil then
-        local oldFm = GetFolderMetrics(oldFs)
-        local newFm = GetFolderMetrics(nextFs)
-        local monitors = EnumerateRainmeterMonitors()
-        local activeMon = ResolveMonitorForFolder(curX, curY, monitors, oldFm)
-        local effScaleX = (activeMon and activeMon.effScaleX) or 1.0
-        local effScaleY = (activeMon and activeMon.effScaleY) or 1.0
-
-        if sizeAnchorCX == nil or lastAnchoredSkinX == nil or abs(curX - lastAnchoredSkinX) > 2 or abs(curY - lastAnchoredSkinY) > 2 then
-            sizeAnchorCX = curX + (oldFm.centerX * effScaleX)
-            sizeAnchorCY = curY + (oldFm.iconCenterY * effScaleY)
+    elseif style == 'VerticalBounce' then
+        if isOpenUp then
+            padB = max(padB, GLOW_PAD_B + 44)
+        else
+            padT = max(padT, GLOW_PAD_T + 44)
         end
-
-        local targetX = floor(sizeAnchorCX - (newFm.centerX * effScaleX) + 0.5)
-        local targetY = floor(sizeAnchorCY - (newFm.iconCenterY * effScaleY) + 0.5)
-
-        if activeMon then
-            local iconLeft_s = newFm.iconX * effScaleX
-            local iconRight_s = (newFm.iconX + newFm.sq) * effScaleX
-            local iconTop_s = newFm.iconY * effScaleY
-            local iconBottom_s = (newFm.iconY + newFm.sq) * effScaleY
-            local minX = floor(activeMon.wx + 4 - iconLeft_s + 0.5)
-            local maxX = floor(activeMon.wx + activeMon.ww - 4 - iconRight_s)
-            local minY = floor(activeMon.wy + 4 - iconTop_s + 0.5)
-            local maxY = floor(activeMon.wy + activeMon.wh - 4 - iconBottom_s)
-            if maxX >= minX then
-                if targetX < minX then targetX = minX elseif targetX > maxX then targetX = maxX end
-            end
-            if maxY >= minY then
-                if targetY < minY then targetY = minY elseif targetY > maxY then targetY = maxY end
-            end
+    elseif style == 'Snap' then
+        if isOpenUp then
+            padB = max(padB, GLOW_PAD_B + 12)
+        else
+            padT = max(padT, GLOW_PAD_T + 12)
         end
-
-        lastAnchoredSkinX = targetX
-        lastAnchoredSkinY = targetY
-        savedOrigX = targetX
-        savedOrigY = targetY
-        ClearShiftGuard()
-        moveBang = '[!KeepOnScreen 0][!Move ' .. targetX .. ' ' .. targetY .. ']'
+    elseif style == 'Slide' then
+        if isOpenLeft then
+            padR = max(padR, GLOW_PAD_R + 76)
+        else
+            padL = max(padL, GLOW_PAD_L + 28)
+        end
+        if isOpenUp then
+            padB = max(padB, GLOW_PAD_B + 76)
+        else
+            padT = max(padT, GLOW_PAD_T + 76)
+        end
     end
-
-    local hideMove = (moveBang ~= '' and curX ~= nil and (lastAnchoredSkinX ~= curX or lastAnchoredSkinY ~= curY))
-    SKIN:Bang(
-        (hideMove and '[!SetTransparency 0]' or '') ..
-        '[!KeepOnScreen 0]' ..
-        '[!SetVariable FolderSizeScale ' .. nextFs .. ']' ..
-        lblBang ..
-        '[!UpdateMeter *][!Redraw]' ..
-        moveBang ..
-        (hideMove and '[!SetTransparency 255]' or '')
-    )
+    return padL, padR, padT, padB
 end
 
-function OpenPanel()
+function ToggleFromFolder(folderX, folderY, folderScale, folderLabelMode, showStackDeck)
+    if isOpen and animState ~= "closing" then
+        ClosePanel()
+        return
+    end
+    -- Suppress accidental reopen when clicking desktop Folder.ini while Popup.ini had Win32 focus
+    -- (MouseDown fires OnPopupUnfocus -> ClosePanel, then MouseUp fires ToggleFromFolder)
+    if (clock() - lastPopupUnfocusTime) < POPUP_UNFOCUS_REOPEN_COOLDOWN then
+        return
+    end
+    OpenPanel(folderX, folderY, folderScale, folderLabelMode, showStackDeck)
+end
+
+function OnPopupFocus()
+    popupHasFocus = true
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
+end
+
+function OnPopupUnfocus()
+    popupHasFocus = false
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
+    if isOpen and animState ~= "closing" then
+        lastPopupUnfocusTime = clock()
+        ClosePanel()
+    end
+end
+
+function OnParentFolderUnfocus()
+    if not isOpen or animState == "closing" or popupHasFocus then return end
+    pendingUnfocusClose = true
+    unfocusDeadline = clock() + PARENT_UNFOCUS_GRACE
+    BangNoReenter('[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]')
+end
+
+function OpenPanel(folderX, folderY, folderScale, folderLabelMode, showStackDeck)
     if isOpen and animState ~= "closing" then return end
     if selectedIdx >= 0 then
         RestoreIcon(selectedIdx)
@@ -1625,29 +1299,26 @@ function OpenPanel()
     end
     ClearLiftedIcon()
 
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
+    popupHasFocus = false
+
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
+    showGlowDuringAnim = (cachedStyle == 'Fade')
+    lastFolderLabelMode = tostring(folderLabelMode or 'Always'):gsub('%s+', '')
 
-    local skinX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-    local skinY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
-
-    if pendingRestore then
-        pendingRestore = false
-        skinX = savedOrigX or skinX
-        skinY = savedOrigY or skinY
-    end
-
-    if not isOpen then
-        savedOrigX = skinX
-        savedOrigY = skinY
-        didMove = false
-    end
-
-    local fm = GetFolderMetrics()
+    local origX = tonumber(folderX)
+    local origY = tonumber(folderY)
+    local fm = GetFolderMetrics(folderScale, lastFolderLabelMode)
     local defPanelX = fm.defaultPanelX
     local defPanelY = fm.defaultPanelY
 
-    local monitors = EnumerateRainmeterMonitors()
-    local activeMon = ResolveMonitorForFolder(savedOrigX, savedOrigY, monitors, fm)
+    local monitors = cachedMonitors
+    if not monitors then
+        monitors = EnumerateRainmeterMonitors()
+        cachedMonitors = monitors
+    end
+    local activeMon = ResolveMonitorForFolder(origX, origY, monitors, fm)
     local workX, workY = activeMon.wx, activeMon.wy
     local rightEdge = workX + activeMon.ww
     local bottomEdge = workY + activeMon.wh
@@ -1663,7 +1334,6 @@ function OpenPanel()
     local marginT = baseMargin + (seamT and seamGuard or 0)
     local marginB = baseMargin + (seamB and seamGuard or 0)
 
-    -- Resolve layout mode: Paginated Grid (3x3 / 4x4 / 5x5 + monitor height cap) vs Free Layout (show all shortcuts)
     local gridPagVar = tonumber(SKIN:GetVariable('GridPagination'))
     local paginationEnabled = (gridPagVar ~= nil) and (gridPagVar ~= 0) or (gridPagVar == nil and cachedPaginationEnabled)
 
@@ -1677,7 +1347,6 @@ function OpenPanel()
     local pagerY = 0
 
     if not paginationEnabled then
-        -- Free Layout: display every shortcut without pagination or pager bar
         rowsPerPage = totalRows
         itemsPerPage = max(1, cachedAppCount)
         totalPages = 1
@@ -1688,7 +1357,7 @@ function OpenPanel()
         local frameMaxRows = max(1, cachedMaxRows or cachedCols)
         local frameRows = min(totalRows, frameMaxRows)
         local framePanelH = cachedPadY + (frameRows * cachedCellH) + cachedBottomPad
-        local baseOverL, baseOverR, baseOverT, baseOverB = GetAnimationOverhang(cachedStyle, cachedPanelW, framePanelH)
+        local _, _, baseOverT, baseOverB = GetAnimationOverhang(cachedStyle, cachedPanelW, framePanelH)
         local availLocalH = floor((activeMon.wh - marginT - marginB) / effScaleY) - baseOverT - baseOverB - 4
 
         local exceedsFrame = (cachedAppCount > (cachedCols * frameMaxRows))
@@ -1727,18 +1396,16 @@ function OpenPanel()
     local overL, overR, overT, overB = GetAnimationOverhang(cachedStyle, cachedPanelW, cachedPanelH)
 
     isOpen = true
-    local newSkinX = savedOrigX
-    local newSkinY = savedOrigY
-    local iconOffsetX = 0
-    local iconOffsetY = 0
-    local panelX = defPanelX
-    local panelY = defPanelY
-
     openLeft = false
     openUp = false
 
-    if savedOrigX ~= nil and savedOrigY ~= nil then
-        -- Footprint of popup and animation overhang in Rainmeter's monitor coordinate space
+    local popupSkinX = workX + marginL
+    local popupSkinY = workY + marginT
+    local panelX = GLOW_PAD_L
+    local panelY = GLOW_PAD_T
+    local padL, padR, padT, padB = GLOW_PAD_L, GLOW_PAD_R, GLOW_PAD_T, GLOW_PAD_B
+
+    if origX ~= nil and origY ~= nil then
         local popupW_s = cachedPanelW * effScaleX
         local popupH_s = cachedPanelH * effScaleY
         local overL_s = overL * effScaleX
@@ -1754,71 +1421,42 @@ function OpenPanel()
         local maxPopupY_s = bottomEdge - marginB - popupH_s - overB_s
         if maxPopupY_s < minPopupY_s then maxPopupY_s = minPopupY_s end
 
-        -- Horizontal edge resolution (both right and left monitor boundaries)
-        local defaultPopupX_s = savedOrigX + (defPanelX * effScaleX)
+        local defaultPopupX_s = origX + (defPanelX * effScaleX)
         local desiredPopupX_s = defaultPopupX_s
         if defaultPopupX_s > maxPopupX_s then
             openLeft = true
-            desiredPopupX_s = savedOrigX + ((fm.rightEdge - cachedPanelW) * effScaleX)
+            desiredPopupX_s = origX + ((fm.rightEdge - cachedPanelW) * effScaleX)
             desiredPopupX_s = max(minPopupX_s, min(desiredPopupX_s, maxPopupX_s))
         elseif defaultPopupX_s < minPopupX_s then
             desiredPopupX_s = minPopupX_s
         end
 
-        -- Vertical edge resolution (both bottom/taskbar and top monitor boundaries)
-        local showStackDeck = (tonumber(SKIN:GetVariable('ShowStackDeck')) == 1)
-        local topGapY = showStackDeck and 0 or fm.topGapY
-        local defaultPopupY_s = savedOrigY + (defPanelY * effScaleY)
+        local isDeck = (tonumber(showStackDeck) == 1)
+        local topGapY = isDeck and 0 or fm.topGapY
+        local defaultPopupY_s = origY + (defPanelY * effScaleY)
         local desiredPopupY_s = defaultPopupY_s
         if defaultPopupY_s > maxPopupY_s then
             openUp = true
-            desiredPopupY_s = savedOrigY + ((topGapY - cachedPanelH) * effScaleY)
+            desiredPopupY_s = origY + ((topGapY - cachedPanelH) * effScaleY)
             desiredPopupY_s = max(minPopupY_s, min(desiredPopupY_s, maxPopupY_s))
         elseif defaultPopupY_s < minPopupY_s then
             desiredPopupY_s = minPopupY_s
         end
 
-        -- Recompute directional overhang once openLeft is known so normal folders stay at iconOffsetX = 0
-        overL, overR, overT, overB = GetAnimationOverhang(cachedStyle, cachedPanelW, cachedPanelH, openLeft)
+        padL, padR, padT, padB = GetCanvasPadding(cachedStyle, cachedPanelW, cachedPanelH, openLeft, openUp)
+        panelX = padL
+        panelY = padT
+        popupSkinX = floor(desiredPopupX_s - (panelX * effScaleX) + 0.5)
+        popupSkinY = floor(desiredPopupY_s - (panelY * effScaleY) + 0.5)
 
-        -- Solve (newSkinX, iconOffsetX, panelX) keeping iconOffsetX >= 0 and icon pixel-locked
-        local minLocalPanelX = max(defPanelX, overL + 2)
-        local candSkinX = floor(desiredPopupX_s - (minLocalPanelX * effScaleX) + 0.5)
-        if candSkinX < savedOrigX then
-            iconOffsetX = ceil((savedOrigX - candSkinX) / effScaleX)
-            newSkinX = floor(savedOrigX - (iconOffsetX * effScaleX) + 0.5)
-            panelX = max(minLocalPanelX, floor((desiredPopupX_s - newSkinX) / effScaleX + 0.5))
-        else
-            newSkinX = savedOrigX
-            iconOffsetX = 0
-            panelX = max(minLocalPanelX, floor((desiredPopupX_s - newSkinX) / effScaleX + 0.5))
-        end
-
-        -- Solve (newSkinY, iconOffsetY, panelY) keeping iconOffsetY >= 0 and icon pixel-locked
-        local minLocalPanelY = max(GLOW_PAD_T + 2, overT + 2)
-        if openUp then
-            local candSkinY = floor(desiredPopupY_s - (minLocalPanelY * effScaleY) + 0.5)
-            if candSkinY < savedOrigY then
-                iconOffsetY = ceil((savedOrigY - candSkinY) / effScaleY)
-                newSkinY = floor(savedOrigY - (iconOffsetY * effScaleY) + 0.5)
-                panelY = max(minLocalPanelY, floor((desiredPopupY_s - newSkinY) / effScaleY + 0.5))
-            else
-                newSkinY = savedOrigY
-                iconOffsetY = 0
-                panelY = max(minLocalPanelY, floor((desiredPopupY_s - newSkinY) / effScaleY + 0.5))
-            end
-        else
-            newSkinY = savedOrigY
-            iconOffsetY = 0
-            panelY = max(defPanelY, floor((desiredPopupY_s - newSkinY) / effScaleY + 0.5))
-        end
-
-        -- Precompute skin-local monitor clamp limits including [PanelGlow] outer halo headroom
-        cachedMinLocalX = max(GLOW_PAD_L, ceil((workX + marginL - newSkinX) / effScaleX + GLOW_PAD_L))
-        cachedMaxLocalRight = floor((rightEdge - marginR - newSkinX) / effScaleX - GLOW_PAD_R)
-        cachedMinLocalY = max(GLOW_PAD_T, ceil((workY + marginT - newSkinY) / effScaleY + GLOW_PAD_T))
-        cachedMaxLocalBottom = floor((bottomEdge - marginB - newSkinY) / effScaleY - GLOW_PAD_B)
+        cachedMinLocalX = max(GLOW_PAD_L, ceil((workX + marginL - popupSkinX) / effScaleX + GLOW_PAD_L))
+        cachedMaxLocalRight = floor((rightEdge - marginR - popupSkinX) / effScaleX - GLOW_PAD_R)
+        cachedMinLocalY = max(GLOW_PAD_T, ceil((workY + marginT - popupSkinY) / effScaleY + GLOW_PAD_T))
+        cachedMaxLocalBottom = floor((bottomEdge - marginB - popupSkinY) / effScaleY - GLOW_PAD_B)
     else
+        padL, padR, padT, padB = GetCanvasPadding(cachedStyle, cachedPanelW, cachedPanelH, false, false)
+        panelX = padL
+        panelY = padT
         cachedMinLocalX = GLOW_PAD_L
         cachedMaxLocalRight = 99999
         cachedMinLocalY = GLOW_PAD_T
@@ -1828,59 +1466,50 @@ function OpenPanel()
     cachedPanelX = panelX
     cachedPanelY = panelY
 
-    local labelOpenBang = ''
-    if GetFolderLabelMode() == 'Hover' then
-        folderLeaveDeadline = 0
-        labelAlpha = 1
-        labelTarget = 1
-        lastLabelAlpha = 255
-        labelOpenBang = '[!SetVariable FolderLabelAlpha 255][!UpdateMeter FolderLabel]'
+    local animBoundsX = max(1, floor(panelX + cachedPanelW + padR) - 1)
+    local animBoundsY = max(1, floor(panelY + cachedPanelH + padB) - 1)
+
+    lastAlpha, lastMatrix = -1, ''
+
+    local notifyFolderOpen = ''
+    if lastFolderLabelMode == 'Hover' then
+        local fCfg = GetFolderConfig()
+        if fCfg ~= '' then
+            notifyFolderOpen = '[!CommandMeasure MeasureToggle "OnPopupOpened()" "' .. fCfg .. '"]'
+        end
     end
 
     local setupBang =
-        labelOpenBang ..
-        '[!SetVariable IsOpen 1]' ..
         '[!KeepOnScreen 0][!Draggable 0]' ..
         '[!SetVariable PanelHeight ' .. cachedPanelH .. ']' ..
         '[!SetVariable PagerY ' .. pagerY .. ']' ..
         '[!SetVariable PagerBarW ' .. pagerBarW .. ']' ..
         '[!SetVariable PagerBarH ' .. pagerBarH .. ']' ..
         '[!SetVariable PagerBarR ' .. pagerBarR .. ']' ..
-        '[!SetVariable IconOffsetX ' .. iconOffsetX .. ']' ..
-        '[!SetVariable IconOffsetY ' .. iconOffsetY .. ']' ..
         '[!SetVariable PanelX ' .. panelX .. ']' ..
         '[!SetVariable PanelY ' .. panelY .. ']' ..
+        '[!SetVariable AnimBoundsX ' .. animBoundsX .. ']' ..
+        '[!SetVariable AnimBoundsY ' .. animBoundsY .. ']' ..
+        '[!ShowMeter PanelAnimBounds][!UpdateMeter PanelAnimBounds]' ..
         '[!ShowMeterGroup PanelContent][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters]'
 
-    local moveBang = ''
-    if newSkinX ~= nil and newSkinY ~= nil and (newSkinX ~= skinX or newSkinY ~= skinY) then
-        didMove = true
-        WriteShiftGuard(savedOrigX, savedOrigY)
-        moveBang = '[!Move ' .. newSkinX .. ' ' .. newSkinY .. ']'
-    else
-        ClearShiftGuard()
-    end
-
-    sizeAnchorCX, sizeAnchorCY, lastAnchoredSkinX, lastAnchoredSkinY = nil, nil, nil, nil
-    lastScale, lastAlpha, lastShiftX, lastShiftY, lastMatrix = -1, -1, -9999, -9999, ''
-
-    local maskPre = (moveBang ~= '') and '[!SetTransparency 0]' or ''
-    local maskPost = (moveBang ~= '') and '[!SetTransparency 255]' or ''
+    local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
 
     if cachedStyle == 'None' then
         animState = "idle"
         animProgress = 1
         local pageBang = (totalPages > 1) and BuildPageLayoutBang(true) or '[!HideMeterGroup PagerMeters][!ShowMeterGroup PanelHitboxes]'
         local animBang = ApplyAnimFrame(1, true) or ''
-        SKIN:Bang(
-            maskPre ..
+        BangNoReenter(
             setupBang ..
             pageBang ..
             animBang ..
+            '[!ShowMeter PanelGlow][!UpdateMeter PanelGlow]' ..
+            '[!UpdateMeterGroup PanelContent][!UpdateMeterGroup PanelHitboxes]' .. pagerUpdate ..
+            '[!Move ' .. popupSkinX .. ' ' .. popupSkinY .. ']' ..
             '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
-            '[!UpdateMeter *][!Redraw]' ..
-            moveBang ..
-            maskPost
+            '[!Show][!ZPos 1][!Redraw]' ..
+            notifyFolderOpen
         )
     else
         animState = "opening"
@@ -1889,28 +1518,25 @@ function OpenPanel()
         animStartTime = clock()
         local pageBang = (totalPages > 1) and BuildPageLayoutBang(false) or '[!HideMeterGroup PagerMeters][!HideMeterGroup PanelHitboxes]'
         local animBang = ApplyAnimFrame(animProgress, true) or ''
-        SKIN:Bang(
-            maskPre ..
+        local glowBang = showGlowDuringAnim and '[!ShowMeter PanelGlow][!UpdateMeter PanelGlow]' or '[!HideMeter PanelGlow]'
+        BangNoReenter(
             setupBang ..
             pageBang ..
             animBang ..
+            glowBang ..
+            '[!UpdateMeterGroup PanelContent]' .. pagerUpdate ..
+            '[!Move ' .. popupSkinX .. ' ' .. popupSkinY .. ']' ..
             '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]' ..
-            '[!UpdateMeter *][!Redraw]' ..
-            moveBang ..
-            maskPost
+            '[!Show][!ZPos 1][!Redraw]' ..
+            notifyFolderOpen
         )
     end
 end
 
-function ClosePanel(fromFolderClick)
+function ClosePanel()
     if not isOpen or animState == "closing" then return end
-    if fromFolderClick then
-        folderHoverActive = true
-        folderLeaveDeadline = 0
-    else
-        folderHoverActive = false
-        folderLeaveDeadline = 0
-    end
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
     if selectedIdx >= 0 then
         RestoreIcon(selectedIdx)
         selectedIdx = -1
@@ -1919,49 +1545,54 @@ function ClosePanel(fromFolderClick)
     ClearLiftedIcon()
 
     cachedStyle = (SKIN:GetVariable('AnimStyle') or 'ExpandCollapse'):gsub('%s+', '')
+    showGlowDuringAnim = (cachedStyle == 'Fade')
 
     if cachedStyle == 'None' then
         if restoreDim ~= '' then SKIN:Bang(restoreDim) end
         FinishClose()
     else
+        local hoverClearBang = (hoveredIdx >= 0 or hoverAlpha > 0)
+            and '[!HideMeterGroup HoverMeters][!SetVariable HoverAlpha 0]'
+            or ''
         hoveredIdx = -1
         hoverAlpha = 0
         hoverTarget = 0
         lastHoverAlpha = 0
         animState = "closing"
-        animStartProgress = (animProgress > 0) and animProgress or 1
+        local curP = (animProgress > 0) and animProgress or 1
+        local firstCloseP = max(0.05, curP - 0.14)
+        animStartProgress = firstCloseP
+        animProgress = firstCloseP
         animStartTime = clock()
-        SKIN:Bang(
+        local closeAnimBang = ApplyAnimFrame(firstCloseP, true) or ''
+        local glowBang = showGlowDuringAnim and '[!UpdateMeter PanelGlow]' or '[!HideMeter PanelGlow]'
+        local pagerUpdate = (totalPages > 1) and '[!UpdateMeterGroup PagerMeters]' or ''
+        BangNoReenter(
             restoreDim ..
-            '[!HideMeterGroup PanelHitboxes][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters]' ..
-            '[!SetVariable HoverAlpha 0][!UpdateMeterGroup HoverMeters]' ..
-            '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]'
+            closeAnimBang ..
+            glowBang ..
+            '[!HideMeterGroup PanelHitboxes][!HideMeterGroup SelectionMeters]' ..
+            hoverClearBang ..
+            '[!SetOption MeasureToggle UpdateDivider 1][!UpdateMeasure MeasureToggle]' ..
+            '[!UpdateMeterGroup PanelContent]' .. pagerUpdate .. '[!Redraw]'
         )
     end
 end
 
-function FinishClose(immediate)
+function FinishClose()
     local restoreDim = BuildRestoreFocusDimBang()
     ClearLiftedIcon()
     isOpen = false
     animState = "idle"
     animProgress = 0
+    popupHasFocus = false
+    pendingUnfocusClose = false
+    unfocusDeadline = 0
     hoveredIdx = -1
     hoverAlpha = 0
     hoverTarget = 0
     lastHoverAlpha = 0
-    local fm = GetFolderMetrics()
-    cachedPanelX = fm.defaultPanelX
-    cachedPanelY = fm.defaultPanelY
-    cachedMinLocalX = GLOW_PAD_L
-    cachedMaxLocalRight = 99999
-    cachedMinLocalY = GLOW_PAD_T
-    cachedMaxLocalBottom = 99999
-    lastScale, lastAlpha, lastShiftX, lastShiftY, lastMatrix = 1, 0, 0, 0, '1;0;0;1;0;0'
-
-    local curX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-    local curY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
-    local needsMove = (savedOrigX ~= nil and savedOrigY ~= nil) and (didMove or curX ~= savedOrigX or curY ~= savedOrigY)
+    lastAlpha, lastMatrix = 0, '1;0;0;1;0;0'
 
     local wasPaginated = isPaginated
     currentPage = 0
@@ -1969,65 +1600,25 @@ function FinishClose(immediate)
     isPaginated = false
     cachedPanelH = basePanelH
 
-    local labelCloseBang = ''
-    local keepDividerForLeave = false
-    if GetFolderLabelMode() == 'Hover' then
-        if immediate then
-            folderHoverActive = false
-            folderLeaveDeadline = 0
-            labelAlpha = 0
-            labelTarget = 0
-            lastLabelAlpha = 0
-            labelCloseBang = '[!SetVariable FolderLabelAlpha 0]'
-        elseif folderHoverActive then
-            labelAlpha = 1
-            labelTarget = 1
-            lastLabelAlpha = 255
-            labelCloseBang = '[!SetVariable FolderLabelAlpha 255]'
-            if folderLeaveDeadline and folderLeaveDeadline > 0 then
-                keepDividerForLeave = true
-            end
-        else
-            folderLeaveDeadline = 0
-            labelAlpha = 0
-            labelTarget = 0
-            lastLabelAlpha = 0
-            labelCloseBang = '[!SetVariable FolderLabelAlpha 0]'
+    local restoreGridBang = wasPaginated and BuildPageLayoutBang(false) or ''
+    local notifyFolderClose = ''
+    if lastFolderLabelMode == 'Hover' then
+        local fCfg = GetFolderConfig()
+        if fCfg ~= '' then
+            notifyFolderClose = '[!CommandMeasure MeasureToggle "OnPopupClosed()" "' .. fCfg .. '"]'
         end
     end
 
-    local restoreGridBang = wasPaginated and BuildPageLayoutBang(false) or ''
-    local restoreMove = needsMove and ('[!KeepOnScreen 0][!Move ' .. savedOrigX .. ' ' .. savedOrigY .. ']') or ''
-    local maskPre = needsMove and '[!SetTransparency 0]' or ''
-    local maskPost = needsMove and '[!SetTransparency 255]' or ''
-    local finalDivider = keepDividerForLeave and 1 or -1
-
-    if not immediate or not needsMove then
-        ClearShiftGuard()
-    end
-
-    pendingRestore = false
-    didMove = false
-    sizeAnchorCX, sizeAnchorCY, lastAnchoredSkinX, lastAnchoredSkinY = nil, nil, nil, nil
-
-    SKIN:Bang(
-        maskPre ..
+    BangNoReenter(
+        '[!Hide]' ..
         restoreDim ..
         restoreGridBang ..
-        labelCloseBang ..
+        '[!HideMeter PanelAnimBounds][!HideMeter PanelGlow]' ..
         '[!HideMeterGroup PanelContent][!HideMeterGroup PanelHitboxes][!HideMeterGroup SelectionMeters][!HideMeterGroup HoverMeters][!HideMeterGroup PagerMeters]' ..
-        '[!SetVariable IsOpen 0][!SetVariable HoverAlpha 0]' ..
-        '[!SetVariable PanelHeight ' .. basePanelH .. ']' ..
-        '[!SetVariable AnimScale 1][!SetVariable AnimAlpha 0]' ..
-        '[!SetVariable AnimShiftX 0][!SetVariable AnimShiftY 0]' ..
-        '[!SetVariable PanelMatrix "1;0;0;1;0;0"]' ..
-        '[!SetVariable IconOffsetX 0][!SetVariable IconOffsetY 0]' ..
-        '[!SetVariable PanelX ' .. fm.defaultPanelX .. '][!SetVariable PanelY ' .. fm.defaultPanelY .. ']' ..
-        '[!SetOption MeasureToggle UpdateDivider ' .. finalDivider .. '][!UpdateMeasure MeasureToggle]' ..
-        '[!KeepOnScreen 0][!UpdateMeter *][!Redraw]' ..
-        restoreMove ..
-        '[!Draggable 1]' ..
-        maskPost
+        '[!SetVariable HoverAlpha 0][!SetVariable PanelHeight ' .. basePanelH .. ']' ..
+        '[!SetVariable AnimAlpha 0][!SetVariable PanelMatrix "1;0;0;1;0;0"]' ..
+        '[!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]' ..
+        notifyFolderClose
     )
 end
 
@@ -2041,40 +1632,15 @@ function ClosePanelInstant()
     end
     ClearLiftedIcon()
     if isOpen then
-        FinishClose(true)
+        FinishClose()
     else
-        local restoreX, restoreY = nil, nil
-        if (pendingRestore or didMove) and savedOrigX ~= nil and savedOrigY ~= nil then
-            restoreX, restoreY = savedOrigX, savedOrigY
-        else
-            local gx, gy = ConsumeShiftGuard()
-            if gx ~= nil and gy ~= nil then
-                restoreX, restoreY = gx, gy
-                savedOrigX, savedOrigY = gx, gy
-            else
-                restoreX = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGX#'))
-                restoreY = tonumber(SKIN:ReplaceVariables('#CURRENTCONFIGY#'))
-            end
-        end
-        pendingRestore = false
-        didMove = false
+        popupHasFocus = false
+        pendingUnfocusClose = false
+        unfocusDeadline = 0
         hoveredIdx = -1
         hoverAlpha = 0
         hoverTarget = 0
         lastHoverAlpha = 0
-        folderHoverActive = false
-        folderLeaveDeadline = 0
-        local lblReset = ''
-        if GetFolderLabelMode() == 'Hover' then
-            labelAlpha = 0
-            labelTarget = 0
-            lastLabelAlpha = 0
-            lblReset = '[!SetVariable FolderLabelAlpha 0][!UpdateMeter FolderLabel]'
-        end
-        if restoreX ~= nil and restoreY ~= nil then
-            SKIN:Bang(lblReset .. '[!KeepOnScreen 0][!Move ' .. restoreX .. ' ' .. restoreY .. '][!Draggable 1][!Redraw]')
-        else
-            SKIN:Bang(lblReset .. '[!Draggable 1][!KeepOnScreen 0]')
-        end
+        BangNoReenter('[!Hide][!SetOption MeasureToggle UpdateDivider -1][!UpdateMeasure MeasureToggle]')
     end
 end

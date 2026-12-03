@@ -7,6 +7,7 @@
 
 # Generated folder skins
 Folders/*/Folder.ini
+Popups/*/Popup.ini
 
 # Extracted application icons
 Icons/app_*.png

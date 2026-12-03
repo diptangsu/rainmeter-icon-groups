@@ -23,7 +23,7 @@ jobs:
           mkdir -p out
 
           cp Launcher.ini dist/Skins/IconGroups/
-          cp @Resources/FolderTemplate.inc dist/Skins/IconGroups/@Resources/
+          cp @Resources/*.inc dist/Skins/IconGroups/@Resources/
           cp @Resources/Scripts/*.ps1 dist/Skins/IconGroups/@Resources/Scripts/
           cp @Resources/Scripts/*.lua dist/Skins/IconGroups/@Resources/Scripts/
 

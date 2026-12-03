@@ -4,8 +4,8 @@ function Show-FolderManager([ref]$Data) {
     Register-ModernUiControls
     Write-MonitorMetrics
     $initSync = Write-Launcher $Data.Value
-    if ($initSync.Changed.Length -gt 0 -or $initSync.Created.Length -gt 0 -or $initSync.Removed.Length -gt 0) {
-        Refresh-Skin $Data.Value -TargetFolders $initSync.Changed -RemovedFolders $initSync.Removed -CreatedFolders $initSync.Created -CreatedPositions $initSync.CreatedPositions
+    if ($initSync.Changed.Length -gt 0 -or $initSync.Created.Length -gt 0 -or $initSync.Removed.Length -gt 0 -or $initSync.ChangedPopups.Length -gt 0 -or $initSync.CreatedPopups.Length -gt 0) {
+        Refresh-Skin $Data.Value -TargetFolders $initSync.Changed -RemovedFolders $initSync.Removed -CreatedFolders $initSync.Created -CreatedPositions $initSync.CreatedPositions -TargetPopups $initSync.ChangedPopups -CreatedPopups $initSync.CreatedPopups
     }
 
     $script:isDarkMode = $true
@@ -1498,10 +1498,17 @@ function Show-FolderManager([ref]$Data) {
                 }
             }
         }
+        $popupTargets = New-Object System.Collections.Generic.List[string]
+        if ($null -ne $sync.ChangedPopups) {
+            foreach ($name in $sync.ChangedPopups) {
+                if (![string]::IsNullOrEmpty($name) -and !$popupTargets.Contains($name)) { [void]$popupTargets.Add($name) }
+            }
+        }
         $createdArr = if ($null -ne $sync.Created) { [string[]]$sync.Created } else { [string[]]@() }
+        $createdPopArr = if ($null -ne $sync.CreatedPopups) { [string[]]$sync.CreatedPopups } else { [string[]]@() }
         $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
         $createdPos = if ($null -ne $sync.CreatedPositions) { $sync.CreatedPositions } else { @{} }
-        Refresh-Skin $Data.Value -TargetFolders $targets.ToArray() -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos
+        Refresh-Skin $Data.Value -TargetFolders $targets.ToArray() -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos -TargetPopups $popupTargets.ToArray() -CreatedPopups $createdPopArr
     }
 
     function script:Clear-Search([bool]$RefreshAfter = $false) {
@@ -1802,10 +1809,12 @@ function Show-FolderManager([ref]$Data) {
         }
 
         $iniPath = if ($folderDirName) { Join-Path $FolderRoot "$folderDirName\Folder.ini" } else { "" }
+        $popupIniPath = if ($folderDirName) { Join-Path $PopupRoot "$folderDirName\Popup.ini" } else { "" }
         $hasLiveTintVars = $false
-        if ($iniPath -and (Test-Path $iniPath)) {
+        if ($iniPath -and (Test-Path $iniPath) -and $popupIniPath -and (Test-Path $popupIniPath)) {
             $existingIni = Read-IniText $iniPath
-            if ($existingIni -match '(?m)^FolderFillRGB=' -and $existingIni -match '(?m)^PopupGlowRGB=' -and $existingIni -match '(?m)^SelPillTopRGB=') {
+            $existingPopupIni = Read-IniText $popupIniPath
+            if ($existingIni -match '(?m)^FolderFillRGB=' -and $existingPopupIni -match '(?m)^PopupGlowRGB=' -and $existingPopupIni -match '(?m)^SelPillTopRGB=') {
                 $hasLiveTintVars = $true
             }
         }
@@ -1816,20 +1825,25 @@ function Show-FolderManager([ref]$Data) {
         if ($hasLiveTintVars -and $folderDirName) {
             $skinName = Get-RootConfigName
             $cfg = "$skinName\Folders\$folderDirName"
+            $pCfg = "$skinName\Popups\$folderDirName"
             $palette = Get-FolderTintPalette $norm
             $bangs = New-Object System.Collections.Generic.List[string]
             foreach ($key in $palette.Keys) {
                 $val = [string]$palette[$key]
                 $bangs.Add("[!SetVariable $key `"$val`" `"$cfg`"]")
+                $bangs.Add("[!SetVariable $key `"$val`" `"$pCfg`"]")
             }
             $bangs.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
+            $bangs.Add("[!UpdateMeter * `"$pCfg`"][!Redraw `"$pCfg`"]")
             Invoke-RainmeterBangs $bangs.ToArray()
         } else {
             $changedArr = if ($null -ne $sync.Changed) { [string[]]$sync.Changed } else { [string[]]@() }
+            $changedPopArr = if ($null -ne $sync.ChangedPopups) { [string[]]$sync.ChangedPopups } else { [string[]]@() }
             $createdArr = if ($null -ne $sync.Created) { [string[]]$sync.Created } else { [string[]]@() }
+            $createdPopArr = if ($null -ne $sync.CreatedPopups) { [string[]]$sync.CreatedPopups } else { [string[]]@() }
             $removedArr = if ($null -ne $sync.Removed) { [string[]]$sync.Removed } else { [string[]]@() }
             $createdPos = if ($null -ne $sync.CreatedPositions) { $sync.CreatedPositions } else { @{} }
-            Refresh-Skin $Data.Value -TargetFolders $changedArr -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos
+            Refresh-Skin $Data.Value -TargetFolders $changedArr -RemovedFolders $removedArr -CreatedFolders $createdArr -CreatedPositions $createdPos -TargetPopups $changedPopArr -CreatedPopups $createdPopArr
         }
 
         $folderList.Invalidate()
@@ -2642,7 +2656,7 @@ function Show-FolderManager([ref]$Data) {
 
             $allHaveHoverVar = ($folderNames.Count -gt 0)
             foreach ($folderName in $folderNames) {
-                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                $iniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
                 if (!(Test-Path $iniPath)) { $allHaveHoverVar = $false; break }
                 $rawCheck = Read-IniText $iniPath
                 if ($rawCheck -notmatch '(?m)^HoverStyle=') { $allHaveHoverVar = $false; break }
@@ -2652,13 +2666,13 @@ function Show-FolderManager([ref]$Data) {
                 Save-Data $Data.Value
                 $bangList = New-Object System.Collections.Generic.List[string]
                 foreach ($folderName in $folderNames) {
-                    $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                    $iniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
                     $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^HoverStyle=.*$', "HoverStyle=$chosenHover")
                     if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
                         Write-IniText $iniPath $updated
                     }
-                    $cfg = "$skinName\Folders\$folderName"
+                    $cfg = "$skinName\Popups\$folderName"
                     $bangList.Add("[!SetVariable HoverStyle `"$chosenHover`" `"$cfg`"]")
                     $bangList.Add("[!HideMeterGroup HoverMeters `"$cfg`"][!Redraw `"$cfg`"]")
                 }
@@ -2688,7 +2702,7 @@ function Show-FolderManager([ref]$Data) {
 
             $allHaveSelVar = ($folderNames.Count -gt 0)
             foreach ($folderName in $folderNames) {
-                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                $iniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
                 if (!(Test-Path $iniPath)) { $allHaveSelVar = $false; break }
                 $rawCheck = Read-IniText $iniPath
                 if ($rawCheck -notmatch '(?m)^SelectionStyle=' -or $rawCheck -notmatch '(?m)^SelPillTopRGB=') { $allHaveSelVar = $false; break }
@@ -2698,13 +2712,13 @@ function Show-FolderManager([ref]$Data) {
                 Save-Data $Data.Value
                 $bangList = New-Object System.Collections.Generic.List[string]
                 foreach ($folderName in $folderNames) {
-                    $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                    $iniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
                     $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^SelectionStyle=.*$', "SelectionStyle=$chosenSel")
                     if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
                         Write-IniText $iniPath $updated
                     }
-                    $cfg = "$skinName\Folders\$folderName"
+                    $cfg = "$skinName\Popups\$folderName"
                     $bangList.Add("[!CommandMeasure MeasureToggle `"ClearSelection()`" `"$cfg`"]")
                     $bangList.Add("[!SetVariable SelectionStyle `"$chosenSel`" `"$cfg`"]")
                     $bangList.Add("[!Redraw `"$cfg`"]")
@@ -2737,7 +2751,7 @@ function Show-FolderManager([ref]$Data) {
             $bangList = New-Object System.Collections.Generic.List[string]
 
             foreach ($folderName in $folderNames) {
-                $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
+                $iniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
                 if (Test-Path $iniPath) {
                     $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^AnimStyle=.*$', "AnimStyle=$chosenAnim")
@@ -2745,7 +2759,7 @@ function Show-FolderManager([ref]$Data) {
                         Write-IniText $iniPath $updated
                     }
                 }
-                $bangList.Add("[!SetVariable AnimStyle `"$chosenAnim`" `"$skinName\Folders\$folderName`"]")
+                $bangList.Add("[!SetVariable AnimStyle `"$chosenAnim`" `"$skinName\Popups\$folderName`"]")
             }
 
             Invoke-RainmeterBangs $bangList.ToArray()
@@ -2818,9 +2832,11 @@ function Show-FolderManager([ref]$Data) {
         if ($folderNames.Count -eq 0) { return $false }
         foreach ($folderName in $folderNames) {
             $iniPath = Join-Path $FolderRoot "$folderName\Folder.ini"
-            if (!(Test-Path $iniPath)) { return $false }
+            $pIniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
+            if (!(Test-Path $iniPath) -or !(Test-Path $pIniPath)) { return $false }
             $rawCheck = Read-IniText $iniPath
-            if ($rawCheck -notmatch '(?m)^FolderSizeScale=' -or $rawCheck -notmatch '(?m)^PopupSizeScale=') {
+            $rawPopCheck = Read-IniText $pIniPath
+            if ($rawCheck -notmatch '(?m)^FolderSizeScale=' -or $rawPopCheck -notmatch '(?m)^PopupSizeScale=') {
                 return $false
             }
         }
@@ -2953,14 +2969,17 @@ function Show-FolderManager([ref]$Data) {
                 if (Test-Path $iniPath) {
                     $raw = Read-IniText $iniPath
                     $updated = [Regex]::Replace($raw, '(?m)^FolderAlphaScale=.*$', "FolderAlphaScale=$folderScale")
-                    if ($updated -match '(?m)^PopupAlphaScale=') {
-                        $updated = [Regex]::Replace($updated, '(?m)^PopupAlphaScale=.*$', "PopupAlphaScale=$popupScale")
-                    } else {
-                        $updated = [Regex]::Replace($updated, '(?m)^(FolderAlphaScale=.*)$', "`$1`r`nPopupAlphaScale=$popupScale")
-                    }
                     $updated = [Regex]::Replace($updated, '(?m)^PreviewAlpha=.*$', "PreviewAlpha=$prevAlpha")
                     if ($updated -ne $raw -or !(Test-IsUtf16LeBom $iniPath)) {
                         Write-IniText $iniPath $updated
+                    }
+                }
+                $pIniPath = Join-Path $PopupRoot "$folderName\Popup.ini"
+                if (Test-Path $pIniPath) {
+                    $pRaw = Read-IniText $pIniPath
+                    $pUpdated = [Regex]::Replace($pRaw, '(?m)^PopupAlphaScale=.*$', "PopupAlphaScale=$popupScale")
+                    if ($pUpdated -ne $pRaw -or !(Test-IsUtf16LeBom $pIniPath)) {
+                        Write-IniText $pIniPath $pUpdated
                     }
                 }
             }
@@ -2968,10 +2987,12 @@ function Show-FolderManager([ref]$Data) {
 
         foreach ($folderName in $folderNames) {
             $cfg = "$skinName\Folders\$folderName"
+            $pCfg = "$skinName\Popups\$folderName"
             $bangList.Add("[!SetVariable FolderAlphaScale `"$folderScale`" `"$cfg`"]")
-            $bangList.Add("[!SetVariable PopupAlphaScale `"$popupScale`" `"$cfg`"]")
             $bangList.Add("[!SetVariable PreviewAlpha `"$prevAlpha`" `"$cfg`"]")
             $bangList.Add("[!UpdateMeter * `"$cfg`"][!Redraw `"$cfg`"]")
+            $bangList.Add("[!SetVariable PopupAlphaScale `"$popupScale`" `"$pCfg`"]")
+            $bangList.Add("[!UpdateMeter * `"$pCfg`"][!Redraw `"$pCfg`"]")
         }
 
         Invoke-RainmeterBangs $bangList.ToArray()
